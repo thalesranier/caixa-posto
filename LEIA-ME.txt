@@ -1,0 +1,28 @@
+============================================================
+  CAIXA DO POSTO — Controle Diario de Caixa (Pista & Gerente)
+============================================================
+
+COMO ABRIR NO WINDOWS (SEM JANELA DO CMD NO FUNDO):
+1. De um duplo clique em "Abrir_CaixaPosto.vbs" (ou em
+   "Iniciar_CaixaPosto.bat").
+   - Dica: clique com o botao direito em "Abrir_CaixaPosto.vbs"
+     -> "Enviar para" -> "Area de trabalho (criar atalho)"
+     para abrir direto da Area de Trabalho sem piscar o CMD!
+2. O programa vai abrir automaticamente em uma janela propria
+   (usando o Microsoft Edge ou Google Chrome em modo aplicativo),
+   sem nenhuma janela preta no fundo.
+3. Quando terminar de usar, voce pode clicar em "Encerrar Programa"
+   no canto inferior esquerdo do menu lateral (ou simplesmente
+   fechar a janela; ao abrir de novo, ele reutiliza a mesma sessao).
+
+REQUISITO NO WINDOWS:
+- Apenas Python 3 (https://www.python.org/downloads/).
+- NAO precisa de internet e NAO precisa instalar pacotes extras.
+
+ONDE FICAM SALVOS SEUS DADOS (BACKUP):
+- Tudo fica salvo em um unico arquivo:
+    data\caixa_posto.db
+- Voce tambem pode clicar no botao "Baixar Backup (.db)" no menu
+  lateral esquerdo do programa para salvar uma copia no pen drive
+  ou Google Drive sempre que quiser.
+============================================================

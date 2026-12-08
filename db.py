@@ -1,0 +1,648 @@
+"""Camada de persistência SQLite para o sistema Caixa do Posto."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = DATA_DIR / "caixa_posto.db"
+
+DENOMINATIONS = [
+    ("200", "R$ 200", 200.0, "cedula", "/caixa_assets/cedula_200.png"),
+    ("100", "R$ 100", 100.0, "cedula", "/caixa_assets/cedula_100.png"),
+    ("50", "R$ 50", 50.0, "cedula", "/caixa_assets/cedula_50.png"),
+    ("20", "R$ 20", 20.0, "cedula", "/caixa_assets/cedula_20.png"),
+    ("10", "R$ 10", 10.0, "cedula", "/caixa_assets/cedula_10.png"),
+    ("5", "R$ 5", 5.0, "cedula", "/caixa_assets/cedula_5.png"),
+    ("2", "R$ 2", 2.0, "cedula", "/caixa_assets/cedula_2.png"),
+    ("1", "R$ 1,00", 1.0, "moeda", "/caixa_assets/moeda_1.svg"),
+    ("0.50", "R$ 0,50", 0.50, "moeda", "/caixa_assets/moeda_050.svg"),
+    ("0.25", "R$ 0,25", 0.25, "moeda", "/caixa_assets/moeda_025.svg"),
+    ("0.10", "R$ 0,10", 0.10, "moeda", "/caixa_assets/moeda_010.svg"),
+    ("0.05", "R$ 0,05", 0.05, "moeda", "/caixa_assets/moeda_005.svg"),
+]
+
+DENOM_VALUE_MAP = {k: v for k, _, v, _, _ in DENOMINATIONS}
+DENOM_KIND_MAP = {k: kind for k, _, _, kind, _ in DENOMINATIONS}
+
+
+def now_iso() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def today_iso() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def calc_denominations_total(denoms: dict[str, Any] | None, kind_filter: str | None = None) -> float:
+    if not denoms or not isinstance(denoms, dict):
+        return 0.0
+    total = 0.0
+    for key, val in DENOM_VALUE_MAP.items():
+        if kind_filter and DENOM_KIND_MAP.get(key) != kind_filter:
+            continue
+        try:
+            qty = int(denoms.get(key, 0) or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        if qty > 0:
+            total += qty * val
+    return round(total, 2)
+
+
+def calc_drops_total(drops: list[dict[str, Any]] | None) -> float:
+    if not drops or not isinstance(drops, list):
+        return 0.0
+    total = 0.0
+    for item in drops:
+        try:
+            amt = float(item.get("amount", 0) or 0)
+        except (TypeError, ValueError):
+            amt = 0.0
+        total += amt
+    return round(total, 2)
+
+
+def safe_json_loads(raw: str | None, fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return fallback
+
+
+@contextmanager
+def get_conn():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    with get_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS attendants (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                shift TEXT NOT NULL DEFAULT 'manha',
+                status TEXT NOT NULL DEFAULT 'ativo',
+                display_order INTEGER NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS daily_closings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                closing_date TEXT NOT NULL,
+                period TEXT NOT NULL DEFAULT 'manha',
+                system_cash_requested REAL NOT NULL DEFAULT 0,
+                change_fund REAL NOT NULL DEFAULT 250,
+                denominations_json TEXT NOT NULL DEFAULT '{}',
+                sealed_bags_json TEXT NOT NULL DEFAULT '[]',
+                supplies_amount REAL NOT NULL DEFAULT 0,
+                extra_shortage_manual REAL NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'aberto',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(closing_date, period)
+            );
+
+            CREATE TABLE IF NOT EXISTS attendant_closings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                closing_id INTEGER NOT NULL,
+                attendant_id INTEGER NOT NULL,
+                system_requested REAL NOT NULL DEFAULT 0,
+                drops_json TEXT NOT NULL DEFAULT '[]',
+                denominations_json TEXT NOT NULL DEFAULT '{}',
+                loose_cash REAL NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                shortage_transferred INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                UNIQUE(closing_id, attendant_id),
+                FOREIGN KEY (closing_id) REFERENCES daily_closings(id) ON DELETE CASCADE,
+                FOREIGN KEY (attendant_id) REFERENCES attendants(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                expense_date TEXT NOT NULL,
+                description TEXT NOT NULL,
+                amount REAL NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Operacional',
+                invoice_number TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'aguardando_envio',
+                sent_at TEXT NOT NULL DEFAULT '',
+                settled_at TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS shortages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                shortage_date TEXT NOT NULL,
+                attendant_id INTEGER,
+                attendant_closing_id INTEGER,
+                origin TEXT NOT NULL DEFAULT 'frentista',
+                amount REAL NOT NULL,
+                reason_category TEXT NOT NULL DEFAULT 'impericia',
+                reason TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'aberta',
+                settled_at TEXT NOT NULL DEFAULT '',
+                settlement_note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (attendant_id) REFERENCES attendants(id) ON DELETE SET NULL,
+                FOREIGN KEY (attendant_closing_id) REFERENCES attendant_closings(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS occurrences (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                occurrence_date TEXT NOT NULL,
+                closing_id INTEGER,
+                attendant_id INTEGER,
+                kind TEXT NOT NULL,
+                amount REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                whatsapp_ref TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (closing_id) REFERENCES daily_closings(id) ON DELETE SET NULL,
+                FOREIGN KEY (attendant_id) REFERENCES attendants(id) ON DELETE SET NULL
+            );
+            """
+        )
+
+        # Configurações padrão
+        default_settings = {
+            "station_name": "Posto — Controle de Caixa",
+            "default_change_fund": "250.00",
+            "whatsapp_pix_marker": "",
+            "whatsapp_pix_marker_updated": "",
+            "a4_layout": "auto",
+            "first_run_banner": "1",
+        }
+        for k, v in default_settings.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (k, v),
+            )
+
+        # Seed inicial dos 8 frentistas ativos + 1 novato intermediário
+        count = conn.execute("SELECT COUNT(*) FROM attendants").fetchone()[0]
+        if count == 0:
+            ts = now_iso()
+            initial_team = [
+                ("Frentista 1 (Manhã)", "manha", "ativo", 1, ""),
+                ("Frentista 2 (Manhã)", "manha", "ativo", 2, ""),
+                ("Frentista 3 (Manhã)", "manha", "ativo", 3, ""),
+                ("Frentista 4 (Manhã)", "manha", "ativo", 4, ""),
+                ("Frentista 5 (Tarde)", "tarde", "ativo", 5, ""),
+                ("Frentista 6 (Tarde)", "tarde", "ativo", 6, ""),
+                ("Frentista 7 (Tarde)", "tarde", "ativo", 7, ""),
+                ("Frentista 8 (Tarde)", "tarde", "ativo", 8, ""),
+                ("Frentista 9 (Novato)", "intermediario", "treinamento", 9, "Em treinamento — ativar caixa quando começar a operar"),
+            ]
+            conn.executemany(
+                """
+                INSERT INTO attendants (name, shift, status, display_order, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [(n, s, st, order, notes, ts) for n, s, st, order, notes in initial_team],
+            )
+
+        # Migração segura: unificar eventuais fechamentos antigos (manha/tarde) em 1 único por data ('dia')
+        migrate_closings_to_single_per_day(conn)
+
+
+def migrate_closings_to_single_per_day(conn: sqlite3.Connection) -> None:
+    """Garante 1 único fechamento por data (period='dia') e 1 único caixa por frentista/dia."""
+    dates = [
+        r["closing_date"]
+        for r in conn.execute(
+            "SELECT DISTINCT closing_date FROM daily_closings WHERE period != 'dia'"
+        ).fetchall()
+    ]
+    if not dates:
+        return
+
+    ts = now_iso()
+    for cdate in dates:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM daily_closings
+                WHERE closing_date = ?
+                ORDER BY CASE period WHEN 'dia' THEN 0 WHEN 'manha' THEN 1 ELSE 2 END, id ASC
+                """,
+                (cdate,),
+            ).fetchall()
+        ]
+        if not rows:
+            continue
+
+        master = next((r for r in rows if r["period"] == "dia"), None)
+        if master is None:
+            master = rows[0]
+            conn.execute(
+                "UPDATE daily_closings SET period = 'dia', updated_at = ? WHERE id = ?",
+                (ts, master["id"]),
+            )
+        master_id = master["id"]
+
+        for other in rows:
+            if other["id"] == master_id:
+                continue
+            other_id = other["id"]
+
+            if float(master["system_cash_requested"] or 0) == 0 and float(other["system_cash_requested"] or 0) != 0:
+                conn.execute(
+                    """
+                    UPDATE daily_closings
+                    SET system_cash_requested = ?, change_fund = ?, denominations_json = ?,
+                        sealed_bags_json = ?, supplies_amount = ?, extra_shortage_manual = ?,
+                        notes = CASE WHEN notes = '' THEN ? ELSE notes END, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        other["system_cash_requested"],
+                        other["change_fund"],
+                        other["denominations_json"],
+                        other["sealed_bags_json"],
+                        other["supplies_amount"],
+                        other["extra_shortage_manual"],
+                        other["notes"],
+                        ts,
+                        master_id,
+                    ),
+                )
+                master["system_cash_requested"] = other["system_cash_requested"]
+
+            conn.execute(
+                "UPDATE occurrences SET closing_id = ? WHERE closing_id = ?",
+                (master_id, other_id),
+            )
+
+            other_acs = conn.execute(
+                "SELECT * FROM attendant_closings WHERE closing_id = ?",
+                (other_id,),
+            ).fetchall()
+            for oac in other_acs:
+                oac_d = dict(oac)
+                oac_has_data = (
+                    float(oac_d["system_requested"] or 0) != 0
+                    or float(oac_d["loose_cash"] or 0) != 0
+                    or (oac_d["drops_json"] or "[]") != "[]"
+                    or (oac_d["denominations_json"] or "{}") != "{}"
+                    or (oac_d["notes"] or "") != ""
+                )
+                existing = conn.execute(
+                    "SELECT * FROM attendant_closings WHERE closing_id = ? AND attendant_id = ?",
+                    (master_id, oac_d["attendant_id"]),
+                ).fetchone()
+
+                if existing is None:
+                    conn.execute(
+                        "UPDATE attendant_closings SET closing_id = ? WHERE id = ?",
+                        (master_id, oac_d["id"]),
+                    )
+                else:
+                    ex_d = dict(existing)
+                    ex_has_data = (
+                        float(ex_d["system_requested"] or 0) != 0
+                        or float(ex_d["loose_cash"] or 0) != 0
+                        or (ex_d["drops_json"] or "[]") != "[]"
+                        or (ex_d["denominations_json"] or "{}") != "{}"
+                        or (ex_d["notes"] or "") != ""
+                    )
+                    if oac_has_data and not ex_has_data:
+                        conn.execute(
+                            """
+                            UPDATE attendant_closings
+                            SET system_requested = ?, drops_json = ?, denominations_json = ?,
+                                loose_cash = ?, notes = ?, shortage_transferred = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (
+                                oac_d["system_requested"],
+                                oac_d["drops_json"],
+                                oac_d["denominations_json"],
+                                oac_d["loose_cash"],
+                                oac_d["notes"],
+                                oac_d["shortage_transferred"],
+                                ts,
+                                ex_d["id"],
+                            ),
+                        )
+                        conn.execute(
+                            "UPDATE shortages SET attendant_closing_id = ? WHERE attendant_closing_id = ?",
+                            (ex_d["id"], oac_d["id"]),
+                        )
+
+            conn.execute("DELETE FROM daily_closings WHERE id = ?", (other_id,))
+
+
+def get_settings(conn: sqlite3.Connection) -> dict[str, str]:
+    rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    return {r["key"]: r["value"] for r in rows}
+
+
+def update_settings(conn: sqlite3.Connection, updates: dict[str, Any]) -> dict[str, str]:
+    for k, v in updates.items():
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(k), str(v)),
+        )
+    return get_settings(conn)
+
+
+def list_attendants(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT id, name, shift, status, display_order, notes, created_at
+        FROM attendants
+        ORDER BY
+            CASE status WHEN 'ativo' THEN 0 WHEN 'treinamento' THEN 1 ELSE 2 END,
+            display_order ASC,
+            id ASC
+        """
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_or_create_closing(conn: sqlite3.Connection, closing_date: str, period: str = "dia") -> dict[str, Any]:
+    # Regra do posto: 1 único fechamento por data e 1 único caixa por frentista naquele dia
+    period = "dia"
+
+    row = conn.execute(
+        "SELECT * FROM daily_closings WHERE closing_date = ? AND period = 'dia'",
+        (closing_date,),
+    ).fetchone()
+
+    if row is None:
+        settings = get_settings(conn)
+        default_fund = float(settings.get("default_change_fund", "250.00") or 250.0)
+        ts = now_iso()
+        cur = conn.execute(
+            """
+            INSERT INTO daily_closings (
+                closing_date, period, system_cash_requested, change_fund,
+                denominations_json, sealed_bags_json, supplies_amount,
+                extra_shortage_manual, notes, status, created_at, updated_at
+            ) VALUES (?, 'dia', 0, ?, '{}', '[]', 0, 0, '', 'aberto', ?, ?)
+            """,
+            (closing_date, default_fund, ts, ts),
+        )
+        closing_id = cur.lastrowid
+        row = conn.execute("SELECT * FROM daily_closings WHERE id = ?", (closing_id,)).fetchone()
+
+    return build_closing_payload(conn, dict(row))
+
+
+def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> dict[str, Any]:
+    closing_id = closing["id"]
+    closing_date = closing["closing_date"]
+
+    # Garantir que todo frentista ativo tenha um registro de caixa neste fechamento
+    active_attendants = conn.execute(
+        "SELECT id FROM attendants WHERE status = 'ativo' ORDER BY display_order ASC, id ASC"
+    ).fetchall()
+    ts = now_iso()
+    for att in active_attendants:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO attendant_closings (
+                closing_id, attendant_id, system_requested, drops_json,
+                denominations_json, loose_cash, notes, shortage_transferred, updated_at
+            ) VALUES (?, ?, 0, '[]', '{}', 0, '', 0, ?)
+            """,
+            (closing_id, att["id"], ts),
+        )
+
+    # Buscar todos os attendant_closings vinculados a este fechamento
+    # Inclui frentistas ativos + frentistas que tenham dados gravados neste fechamento (preserva histórico mesmo se inativado)
+    ac_rows = conn.execute(
+        """
+        SELECT ac.*, a.name AS attendant_name, a.shift AS attendant_shift,
+               a.status AS attendant_status, a.display_order
+        FROM attendant_closings ac
+        JOIN attendants a ON a.id = ac.attendant_id
+        WHERE ac.closing_id = ?
+          AND (
+              a.status = 'ativo'
+              OR ac.system_requested != 0
+              OR ac.loose_cash != 0
+              OR ac.drops_json != '[]'
+              OR ac.denominations_json != '{}'
+              OR ac.notes != ''
+          )
+        ORDER BY a.display_order ASC, a.id ASC
+        """,
+        (closing_id,),
+    ).fetchall()
+
+    # Ocorrências vinculadas a este fechamento ou data
+    occ_rows = conn.execute(
+        """
+        SELECT o.*, a.name AS attendant_name
+        FROM occurrences o
+        LEFT JOIN attendants a ON a.id = o.attendant_id
+        WHERE o.closing_id = ? OR (o.closing_id IS NULL AND o.occurrence_date = ?)
+        ORDER BY o.id DESC
+        """,
+        (closing_id, closing_date),
+    ).fetchall()
+    occurrences = [dict(r) for r in occ_rows]
+
+    # Faltas vinculadas aos attendant_closings deste fechamento
+    linked_shortages = conn.execute(
+        """
+        SELECT id, attendant_closing_id, amount, status, reason, reason_category
+        FROM shortages
+        WHERE attendant_closing_id IN (
+            SELECT id FROM attendant_closings WHERE closing_id = ?
+        )
+        """,
+        (closing_id,),
+    ).fetchall()
+    shortage_by_ac: dict[int, dict[str, Any]] = {}
+    for s in linked_shortages:
+        if s["attendant_closing_id"]:
+            shortage_by_ac[s["attendant_closing_id"]] = dict(s)
+
+    attendant_boxes: list[dict[str, Any]] = []
+    sum_attendants_requested = 0.0
+    sum_attendants_delivered = 0.0
+    sum_attendants_shortage = 0.0
+    sum_attendants_surplus = 0.0
+
+    for r in ac_rows:
+        item = dict(r)
+        drops = safe_json_loads(item["drops_json"], [])
+        denoms = safe_json_loads(item["denominations_json"], {})
+        drops_total = calc_drops_total(drops)
+        denoms_total = calc_denominations_total(denoms)
+        loose_cash = round(float(item["loose_cash"] or 0), 2)
+        total_delivered = round(drops_total + denoms_total + loose_cash, 2)
+        system_req = round(float(item["system_requested"] or 0), 2)
+        diff = round(total_delivered - system_req, 2)
+
+        # Ocorrências deste frentista neste fechamento
+        att_occs = [o for o in occurrences if o["attendant_id"] == item["attendant_id"]]
+        pending_justified = round(
+            sum(
+                float(o["amount"] or 0)
+                for o in att_occs
+                if (o["kind"] == "pix_cnpj" and o["status"] in ("whatsapp_pendente", "sem_comprovante"))
+                or (o["kind"] == "premmia" and o["status"] in ("aguardando_portal", "solicitada_troca"))
+            ),
+            2,
+        )
+
+        # Diferença após pendências justificadas (se estiver faltando)
+        unexplained_diff = round(diff + pending_justified, 2) if diff < 0 else diff
+
+        if diff < -0.005:
+            status_label = "falta"
+            sum_attendants_shortage += abs(diff)
+        elif diff > 0.005:
+            status_label = "sobra"
+            sum_attendants_surplus += diff
+        elif system_req == 0 and total_delivered == 0:
+            status_label = "vazio"
+        else:
+            status_label = "bateu"
+
+        sum_attendants_requested += system_req
+        sum_attendants_delivered += total_delivered
+
+        item["drops"] = drops
+        item["denominations"] = denoms
+        item["drops_total"] = drops_total
+        item["denominations_total"] = denoms_total
+        item["total_delivered"] = total_delivered
+        item["difference"] = diff
+        item["pending_justified"] = pending_justified
+        item["unexplained_diff"] = unexplained_diff
+        item["box_status"] = status_label
+        item["occurrences"] = att_occs
+        item["linked_shortage"] = shortage_by_ac.get(item["id"])
+        attendant_boxes.append(item)
+
+    # Cálculos do Caixa Geral do Gerente
+    mgr_denoms = safe_json_loads(closing["denominations_json"], {})
+    mgr_bags = safe_json_loads(closing["sealed_bags_json"], [])
+    cash_from_bills = calc_denominations_total(mgr_denoms, kind_filter="cedula")
+    cash_from_coins = calc_denominations_total(mgr_denoms, kind_filter="moeda")
+    cash_from_denoms = round(cash_from_bills + cash_from_coins, 2)
+    cash_from_bags = calc_drops_total(mgr_bags)
+    dinheiro_cedulas_malotes = round(cash_from_bills + cash_from_bags, 2)
+    total_especie = round(dinheiro_cedulas_malotes + cash_from_coins, 2)
+    change_fund = round(float(closing["change_fund"] or 0), 2)
+    deposit_available = round(max(0.0, total_especie - change_fund), 2)
+
+    # Despesas pendentes globais (não baixadas pelo financeiro)
+    pending_expenses_total = round(
+        float(
+            conn.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE status != 'baixada'"
+            ).fetchone()[0]
+        ),
+        2,
+    )
+
+    # Faltas de caixa abertas globais (herdadas de frentistas + próprias do gerente)
+    open_shortages_total = round(
+        float(
+            conn.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM shortages WHERE status = 'aberta'"
+            ).fetchone()[0]
+        ),
+        2,
+    )
+
+    extra_shortage = round(float(closing["extra_shortage_manual"] or 0), 2)
+    total_shortage_for_summary = round(open_shortages_total + extra_shortage, 2)
+
+    # Fórmula oficial do gerente:
+    # Caixa Físico = Dinheiro (cédulas + malotes) + Moedas + Despesas + Falta de Caixa
+    physical_cash_total = round(
+        dinheiro_cedulas_malotes + cash_from_coins + pending_expenses_total + total_shortage_for_summary,
+        2,
+    )
+    system_cash_req = round(float(closing["system_cash_requested"] or 0), 2)
+    manager_diff = round(physical_cash_total - system_cash_req, 2)
+
+    closing["denominations"] = mgr_denoms
+    closing["sealed_bags"] = mgr_bags
+    closing["attendant_boxes"] = attendant_boxes
+    closing["occurrences"] = occurrences
+    closing["summary"] = {
+        "cash_from_bills": cash_from_bills,
+        "cash_from_coins": cash_from_coins,
+        "cash_from_denoms": cash_from_denoms,
+        "cash_from_bags": cash_from_bags,
+        "dinheiro": dinheiro_cedulas_malotes,
+        "moedas": cash_from_coins,
+        "total_especie": total_especie,
+        "change_fund": change_fund,
+        "deposit_available": deposit_available,
+        "despesas": pending_expenses_total,
+        "faltas_abertas": open_shortages_total,
+        "falta_manual": extra_shortage,
+        "falta_de_caixa": total_shortage_for_summary,
+        "caixa_fisico": physical_cash_total,
+        "caixa_sistema": system_cash_req,
+        "diferenca": manager_diff,
+        "attendants_requested": round(sum_attendants_requested, 2),
+        "attendants_delivered": round(sum_attendants_delivered, 2),
+        "attendants_shortage": round(sum_attendants_shortage, 2),
+        "attendants_surplus": round(sum_attendants_surplus, 2),
+        "total_boxes": len(attendant_boxes),
+        "filled_boxes": sum(1 for b in attendant_boxes if b["box_status"] != "vazio"),
+    }
+    return closing
+
+
+def get_dashboard_badges(conn: sqlite3.Connection) -> dict[str, int]:
+    pending_expenses = conn.execute(
+        "SELECT COUNT(*) FROM expenses WHERE status != 'baixada'"
+    ).fetchone()[0]
+    open_shortages = conn.execute(
+        "SELECT COUNT(*) FROM shortages WHERE status = 'aberta'"
+    ).fetchone()[0]
+    pending_occurrences = conn.execute(
+        """
+        SELECT COUNT(*) FROM occurrences
+        WHERE (kind = 'pix_cnpj' AND status != 'whatsapp_lancado')
+           OR (kind = 'premmia' AND status != 'concluida')
+        """
+    ).fetchone()[0]
+    return {
+        "pending_expenses": pending_expenses,
+        "open_shortages": open_shortages,
+        "pending_occurrences": pending_occurrences,
+    }

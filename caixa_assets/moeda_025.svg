@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <linearGradient id="gold25" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f9df94"/>
+      <stop offset="55%" stop-color="#e3b852"/>
+      <stop offset="100%" stop-color="#c6952d"/>
+    </linearGradient>
+    <clipPath id="c25">
+      <circle cx="60" cy="60" r="47"/>
+    </clipPath>
+  </defs>
+  <!-- Moeda bronze dourado (R$ 0,25) -->
+  <circle cx="60" cy="60" r="55" fill="url(#gold25)" stroke="#8b6114" stroke-width="4"/>
+  <circle cx="60" cy="60" r="47" fill="none" stroke="#9d7019" stroke-width="2.2" opacity="0.75"/>
+  <g clip-path="url(#c25)">
+    <path d="M 76 12 C 92 40, 92 80, 76 108 L 114 108 L 114 12 Z" fill="#c38f26" opacity="0.45"/>
+    <line x1="16" y1="88" x2="46" y2="106" stroke="#9d7019" stroke-width="2.5" opacity="0.45"/>
+    <line x1="12" y1="78" x2="52" y2="104" stroke="#9d7019" stroke-width="2.5" opacity="0.35"/>
+    <circle cx="94" cy="48" r="2.4" fill="#6f4c0c" opacity="0.65"/>
+    <circle cx="98" cy="60" r="2" fill="#6f4c0c" opacity="0.65"/>
+    <circle cx="92" cy="72" r="2.2" fill="#6f4c0c" opacity="0.65"/>
+  </g>
+  <text x="58" y="67" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="38" fill="#5e3f08">25</text>
+  <text x="60" y="85" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="10.5" letter-spacing="0.8" fill="#6b490c">CENTAVOS</text>
+</svg>

@@ -1,0 +1,17 @@
+# Dados locais do posto (NUNCA subir para o GitHub)
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Cache Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Arquivos temporários de sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

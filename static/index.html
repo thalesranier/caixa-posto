@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Caixa do Posto — Controle Diário</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell no-print">
+    <!-- Barra Lateral -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 22h12"/>
+            <path d="M4 22V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v17"/>
+            <path d="M14 10h2a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2v0a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>
+            <rect x="7" y="6" width="4" height="4" rx="0.5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 id="sidebar-station-name">Caixa do Posto</h1>
+          <span>Conferência de Pista</span>
+        </div>
+      </div>
+
+      <nav class="nav-menu" aria-label="Menu principal">
+        <button class="nav-item active" data-view="grid">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Grade Frentistas</span>
+        </button>
+
+        <button class="nav-item" data-view="manager">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><circle cx="16" cy="15" r="1.5"/></svg>
+          <span>Caixa Geral</span>
+        </button>
+
+        <button class="nav-item" data-view="shortages">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>Faltas a Cobrar</span>
+          <span class="nav-badge badge-danger hidden" id="badge-shortages">0</span>
+        </button>
+
+        <button class="nav-item" data-view="expenses">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <span>Despesas (Zimbra)</span>
+          <span class="nav-badge badge-warning hidden" id="badge-expenses">0</span>
+        </button>
+
+        <button class="nav-item" data-view="occurrences">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          <span>Pix &amp; Premmia</span>
+          <span class="nav-badge badge-info hidden" id="badge-occurrences">0</span>
+        </button>
+
+        <button class="nav-item" data-view="history">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Histórico &amp; Equipe</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-primary btn-full" id="btn-open-a4-sidebar">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Imprimir Folha A4
+        </button>
+        <a class="btn btn-ghost-dark btn-full" href="/api/backup" download>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Baixar Backup (.db)
+        </a>
+        <button class="btn btn-ghost-dark btn-full btn-shutdown" id="btn-shutdown-app" title="Encerra o servidor em segundo plano">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          Encerrar Programa
+        </button>
+      </div>
+    </aside>
+
+    <!-- Conteúdo Principal -->
+    <main class="main-area">
+      <!-- Barra Superior de Data do Caixa -->
+      <header class="topbar" id="closing-topbar">
+        <div class="topbar-left">
+          <div class="date-switcher">
+            <span class="topbar-date-label">Caixa do dia:</span>
+            <button class="icon-btn" id="btn-prev-day" title="Dia anterior">&#8592;</button>
+            <input type="date" id="closing-date-input" class="date-input" />
+            <button class="icon-btn" id="btn-next-day" title="Próximo dia">&#8594;</button>
+          </div>
+
+          <div class="period-segmented" role="group" aria-label="Atalhos de data">
+            <button class="seg-btn" id="btn-yesterday" title="Abrir caixa do dia anterior">Ontem</button>
+            <button class="seg-btn active" id="btn-today" title="Abrir caixa de hoje">Hoje</button>
+          </div>
+
+          <span class="day-progress-pill" id="topbar-day-progress" title="Quantos frentistas já tiveram caixa lançado nesta data">
+            0 / 8 caixas conferidos
+          </span>
+        </div>
+
+        <div class="topbar-right">
+          <button class="status-pill" id="topbar-manager-pill" title="Ir para o Caixa Geral do Gerente">
+            <span class="pill-label">Caixa Geral:</span>
+            <strong id="topbar-manager-diff">R$ 0,00</strong>
+          </button>
+        </div>
+      </header>
+
+      <!-- VIEW 1: GRADE DOS FRENTISTAS (ESPINHA DORSAL) -->
+      <section class="view active" id="view-grid">
+        <div class="welcome-banner hidden" id="first-run-banner">
+          <div>
+            <strong>Bem-vindo ao Caixa do Posto!</strong>
+            <span>Já deixamos pré-cadastrados 8 frentistas ativos (4 Manhã + 4 Tarde) e 1 novato em treinamento. Você pode renomear todos na aba <b>Histórico &amp; Equipe</b>.</span>
+          </div>
+          <div class="banner-actions">
+            <button class="btn btn-sm btn-primary" id="btn-go-team-banner">Editar Nomes Agora</button>
+            <button class="btn btn-sm btn-outline" id="btn-dismiss-banner">Dispensar</button>
+          </div>
+        </div>
+
+        <div class="view-header">
+          <div>
+            <h2>Grade dos Frentistas <span class="muted-tag" id="grid-count-tag">8 caixas</span></h2>
+            <p class="subtitle">Clique no quadrado de um frentista para lançar o pedido do sistema, sangrias/malotes, Pix/CNPJ ou Premmia.</p>
+          </div>
+          <div class="header-actions">
+            <div class="filter-pills" id="grid-shift-filter">
+              <button class="chip active" data-shift="all">Todos</button>
+              <button class="chip" data-shift="manha">Manhã</button>
+              <button class="chip" data-shift="tarde">Tarde</button>
+              <button class="chip" data-shift="intermediario">Intermediário</button>
+            </div>
+            <button class="btn btn-primary" id="btn-open-a4-grid">
+              Visualizar / Imprimir A4
+            </button>
+          </div>
+        </div>
+
+        <!-- Mini resumo da pista -->
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Pedido (Pista)</span>
+            <strong class="kpi-value mono" id="kpi-pista-req">R$ 0,00</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Total Entregue (Sangrias/Dinheiro)</span>
+            <strong class="kpi-value mono" id="kpi-pista-deliv">R$ 0,00</strong>
+          </div>
+          <div class="kpi-card kpi-danger">
+            <span class="kpi-label">Soma das Faltas na Grade</span>
+            <strong class="kpi-value mono" id="kpi-pista-shortage">R$ 0,00</strong>
+          </div>
+          <div class="kpi-card kpi-success">
+            <span class="kpi-label">Soma das Sobras na Grade</span>
+            <strong class="kpi-value mono" id="kpi-pista-surplus">R$ 0,00</strong>
+          </div>
+        </div>
+
+        <!-- Espinha Dorsal (Quadrados) -->
+        <div id="attendants-grid" class="spine-grid"></div>
+      </section>
+
+      <!-- VIEW 2: CAIXA GERAL DO GERENTE -->
+      <section class="view" id="view-manager">
+        <div class="view-header">
+          <div>
+            <h2>Caixa Geral do Gerente</h2>
+            <p class="subtitle">Conte cédulas, moedas e malotes do cofre e confira automaticamente contra o valor pedido pelo relatório do EMSYS.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-outline" id="btn-copy-summary">Copiar Resumo (WhatsApp / Zimbra)</button>
+            <button class="btn btn-primary" id="btn-save-manager">Salvar Caixa Geral</button>
+          </div>
+        </div>
+
+        <div class="manager-layout">
+          <!-- Esquerda: Contagem física -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. Contagem de Dinheiro Físico (Cofre / Gaveta)</h3>
+              <button class="btn btn-sm btn-outline" id="btn-clear-manager-denoms">Zerar Contagem</button>
+            </div>
+
+            <div class="denom-columns">
+              <div>
+                <div class="section-row">
+                  <h4 class="mini-title" style="margin:0;">Cédulas</h4>
+                  <strong class="mono small-text muted" id="manager-bills-total">R$ 0,00</strong>
+                </div>
+                <table class="denom-table" id="manager-bills-table">
+                  <thead><tr><th>Nota</th><th>Qtd</th><th class="right">Subtotal</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <div>
+                <div class="section-row">
+                  <h4 class="mini-title" style="margin:0;">Moedas</h4>
+                  <strong class="mono small-text muted" id="manager-coins-total">R$ 0,00</strong>
+                </div>
+                <table class="denom-table" id="manager-coins-table">
+                  <thead><tr><th>Moeda</th><th>Qtd</th><th class="right">Subtotal</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="bags-section">
+              <div class="section-row">
+                <h4 class="mini-title">Envelopes / Malotes Fechados no Cofre (opcional)</h4>
+                <span class="mono muted" id="manager-bags-total">R$ 0,00</span>
+              </div>
+              <div id="manager-bags-list" class="chips-list"></div>
+              <div class="inline-add-row">
+                <input type="text" id="new-bag-label" placeholder="Ex: Malote João / Sangria lacrada" />
+                <input type="text" id="new-bag-amount" class="money-input" placeholder="Valor (R$)" />
+                <button class="btn btn-outline btn-sm" id="btn-add-manager-bag">+ Adicionar</button>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="fund-grid">
+              <div class="field">
+                <label for="mgr-change-fund">Fundo de Troco Separado (R$ 200 a R$ 300)</label>
+                <input type="text" id="mgr-change-fund" class="money-input" placeholder="250,00" />
+              </div>
+              <div class="fund-info">
+                <span class="kpi-label">Livre p/ Cofre / Depósito (Dinheiro − Troco)</span>
+                <strong class="mono" id="mgr-deposit-available">R$ 0,00</strong>
+              </div>
+              <div class="fund-info">
+                <span class="kpi-label">Ref.: Entregue pelos Frentistas hoje</span>
+                <strong class="mono muted" id="mgr-ref-attendants">R$ 0,00</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Direita: Resumo Oficial de Prestação de Contas -->
+          <div class="card summary-official-card">
+            <div class="card-header">
+              <h3>2. Resumo Oficial (Prestação de Contas)</h3>
+              <span class="save-indicator" id="mgr-save-status">Salvo</span>
+            </div>
+
+            <div class="field highlight-field">
+              <label for="mgr-system-requested">Caixa Sistema — Quanto o relatório do EMSYS está pedindo</label>
+              <input type="text" id="mgr-system-requested" class="money-input money-lg" placeholder="0,00" />
+            </div>
+
+            <div class="official-breakdown">
+              <div class="breakdown-row">
+                <span>Dinheiro <small>cédulas + malotes</small></span>
+                <strong class="mono" id="sum-dinheiro">R$ 0,00</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Moedas <small>moedas contadas</small></span>
+                <strong class="mono" id="sum-moedas">R$ 0,00</strong>
+              </div>
+              <div class="breakdown-row clickable" data-jump="expenses" title="Abrir Despesas (Zimbra)">
+                <span>Despesas <small>pendentes de baixa do financeiro &rarr;</small></span>
+                <strong class="mono" id="sum-despesas">R$ 0,00</strong>
+              </div>
+              <div class="breakdown-row clickable" data-jump="shortages" title="Abrir Faltas a Cobrar">
+                <span>Falta de Caixa <small>faltas abertas + ajuste manual &rarr;</small></span>
+                <strong class="mono" id="sum-falta-caixa">R$ 0,00</strong>
+              </div>
+
+              <div class="field compact-field">
+                <label for="mgr-extra-shortage">Ajuste manual extra na Falta de Caixa (opcional)</label>
+                <input type="text" id="mgr-extra-shortage" class="money-input" placeholder="0,00" />
+              </div>
+
+              <div class="breakdown-divider"></div>
+
+              <div class="breakdown-row total-row">
+                <span>Caixa Físico <small>(Dinheiro + Moedas + Despesas + Falta)</small></span>
+                <strong class="mono" id="sum-caixa-fisico">R$ 0,00</strong>
+              </div>
+              <div class="breakdown-row total-row">
+                <span>Caixa Sistema</span>
+                <strong class="mono" id="sum-caixa-sistema">R$ 0,00</strong>
+              </div>
+            </div>
+
+            <div class="result-banner neutral" id="mgr-result-banner">
+              <span id="mgr-result-label">Resultado do Batimento</span>
+              <strong class="mono" id="mgr-result-value">R$ 0,00</strong>
+            </div>
+
+            <div class="field">
+              <label for="mgr-notes">Observações do fechamento do dia</label>
+              <textarea id="mgr-notes" rows="3" placeholder="Ex: Malotes conferidos, nota do balde enviada via Zimbra às 14h..."></textarea>
+            </div>
+
+            <div class="copy-preview-box">
+              <div class="section-row">
+                <span class="mini-title">Prévia do Resumo para Copiar</span>
+                <button class="btn btn-sm btn-primary" id="btn-copy-summary-2">Copiar Texto</button>
+              </div>
+              <pre id="summary-text-preview"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: FALTAS A COBRAR -->
+      <section class="view" id="view-shortages">
+        <div class="view-header">
+          <div>
+            <h2>Faltas de Caixa a Cobrar</h2>
+            <p class="subtitle">Faltas herdadas dos frentistas (ou próprias do caixa geral) que permanecem somando no seu Caixa Geral até serem cobradas/quitadas no pagamento.</p>
+          </div>
+        </div>
+
+        <div class="kpi-strip kpi-3">
+          <div class="kpi-card kpi-danger">
+            <span class="kpi-label">Total em Aberto (Soma no Caixa Geral)</span>
+            <strong class="kpi-value mono" id="sh-open-total">R$ 0,00</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Qtd. Faltas em Aberto</span>
+            <strong class="kpi-value mono" id="sh-open-count">0</strong>
+          </div>
+          <div class="kpi-card kpi-success">
+            <span class="kpi-label">Total Já Cobrado / Quitado</span>
+            <strong class="kpi-value mono" id="sh-settled-total">R$ 0,00</strong>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title-sm">Registrar Nova Falta de Caixa</h3>
+          <form id="form-new-shortage" class="form-grid-5">
+            <div class="field">
+              <label>Origem</label>
+              <select id="sh-origin">
+                <option value="frentista">Herdada de Frentista</option>
+                <option value="gerente">Falta Própria (Caixa Geral)</option>
+              </select>
+            </div>
+            <div class="field" id="sh-attendant-wrap">
+              <label>Frentista</label>
+              <select id="sh-attendant"></select>
+            </div>
+            <div class="field">
+              <label>Data</label>
+              <input type="date" id="sh-date" />
+            </div>
+            <div class="field">
+              <label>Valor (R$)</label>
+              <input type="text" id="sh-amount" class="money-input" placeholder="0,00" required />
+            </div>
+            <div class="field">
+              <label>Categoria</label>
+              <select id="sh-category">
+                <option value="impericia">Imperícia / Troco errado / Negligência</option>
+                <option value="premmia">Premmia (Troca de Moedas)</option>
+                <option value="pix_cnpj">Pix / CNPJ sem comprovante</option>
+                <option value="outro">Outro motivo</option>
+              </select>
+            </div>
+            <div class="field span-4">
+              <label>Motivo / Detalhes para cobrança</label>
+              <input type="text" id="sh-reason" placeholder="Ex: Troco errado no abastecimento da bomba 4 — cobrar no pagamento" />
+            </div>
+            <div class="field align-end">
+              <button type="submit" class="btn btn-primary btn-full">+ Lançar Falta</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="filter-pills" id="shortage-status-filter">
+              <button class="chip active" data-status="aberta">Em Aberto</button>
+              <button class="chip" data-status="cobrada">Cobradas / Quitadas</button>
+              <button class="chip" data-status="all">Todas</button>
+            </div>
+            <select id="shortage-attendant-filter" class="compact-select"></select>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Responsável</th>
+                  <th>Motivo</th>
+                  <th class="right">Valor</th>
+                  <th>Status</th>
+                  <th class="right">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="shortages-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: DESPESAS (ZIMBRA / FINANCEIRO) -->
+      <section class="view" id="view-expenses">
+        <div class="view-header">
+          <div>
+            <h2>Despesas Pagas pelo Caixa (Fluxo Zimbra &rarr; Financeiro)</h2>
+            <p class="subtitle">Enquanto o financeiro não lança a nota na coluna da direita do relatório, a despesa continua somando automaticamente no seu Caixa Geral.</p>
+          </div>
+        </div>
+
+        <div class="kpi-strip kpi-3">
+          <div class="kpi-card kpi-warning">
+            <span class="kpi-label">Pendentes do Financeiro (Soma no Caixa)</span>
+            <strong class="kpi-value mono" id="exp-pending-total">R$ 0,00</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Aguardando Envio / Zimbra</span>
+            <strong class="kpi-value mono" id="exp-pending-count">0</strong>
+          </div>
+          <div class="kpi-card kpi-success">
+            <span class="kpi-label">Baixadas pelo Financeiro (Arquivadas)</span>
+            <strong class="kpi-value mono" id="exp-settled-total">R$ 0,00</strong>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title-sm">Lançar Nova Despesa do Caixa</h3>
+          <form id="form-new-expense" class="form-grid-5">
+            <div class="field span-2">
+              <label>Descrição da Despesa</label>
+              <input type="text" id="exp-desc" placeholder="Ex: Comprar um balde, água mineral, manutenção..." required />
+            </div>
+            <div class="field">
+              <label>Valor (R$)</label>
+              <input type="text" id="exp-amount" class="money-input" placeholder="60,00" required />
+            </div>
+            <div class="field">
+              <label>Data</label>
+              <input type="date" id="exp-date" />
+            </div>
+            <div class="field">
+              <label>Nº NF / Cupom</label>
+              <input type="text" id="exp-nf" placeholder="Opcional" />
+            </div>
+            <div class="field">
+              <label>Categoria</label>
+              <select id="exp-category">
+                <option value="Operacional">Operacional / Material</option>
+                <option value="Limpeza">Limpeza</option>
+                <option value="Manutenção">Manutenção</option>
+                <option value="Alimentação/Água">Alimentação / Água</option>
+                <option value="Vale/Adiantamento">Vale / Adiantamento</option>
+                <option value="Outros">Outros</option>
+              </select>
+            </div>
+            <div class="field span-2">
+              <label>Status Inicial</label>
+              <select id="exp-status">
+                <option value="aguardando_envio">Aguardando envio da NF no Zimbra</option>
+                <option value="enviada_zimbra">NF já enviada via Zimbra — aguardando financeiro</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Observação</label>
+              <input type="text" id="exp-notes" placeholder="Opcional" />
+            </div>
+            <div class="field align-end">
+              <button type="submit" class="btn btn-primary btn-full">+ Lançar Despesa</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="filter-pills" id="expense-status-filter">
+              <button class="chip active" data-status="pendentes">Pendentes (Ativas no Caixa)</button>
+              <button class="chip" data-status="aguardando_envio">Falta Enviar Zimbra</button>
+              <button class="chip" data-status="enviada_zimbra">Enviadas (Aguardando Fin.)</button>
+              <button class="chip" data-status="baixada">Baixadas / Arquivadas</button>
+              <button class="chip" data-status="all">Todas</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Descrição</th>
+                  <th>NF / Obs</th>
+                  <th class="right">Valor</th>
+                  <th>Status</th>
+                  <th class="right">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="expenses-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: PIX/CNPJ (QRLINX) & PREMMIA (TROCA DE MOEDAS) -->
+      <section class="view" id="view-occurrences">
+        <div class="view-header">
+          <div>
+            <h2>Central de Pix/CNPJ (QRLinx) &amp; Premmia (Troca de Moedas)</h2>
+            <p class="subtitle">Controle os comprovantes do grupo do WhatsApp quando o QRLinx falha e acompanhe as trocas de moedas de Premmia junto ao financeiro.</p>
+          </div>
+        </div>
+
+        <!-- Marcador fixo do WhatsApp -->
+        <div class="card marker-card">
+          <div class="marker-header">
+            <div>
+              <h3>Marcador do Grupo do WhatsApp (Pix / CNPJ)</h3>
+              <p class="subtitle">Anote exatamente até qual mensagem/horário do grupo você já lançou no EMSYS para nunca se perder.</p>
+            </div>
+            <span class="muted small-text" id="whatsapp-marker-updated"></span>
+          </div>
+          <div class="inline-add-row">
+            <input type="text" id="whatsapp-marker-input" placeholder="Ex: Lançado no EMSYS até 07/12 às 15:42 — Pix R$ 150,00 (Frentista João)" />
+            <button class="btn btn-primary" id="btn-save-whatsapp-marker">Salvar Marcador</button>
+          </div>
+        </div>
+
+        <!-- Novo registro -->
+        <div class="card">
+          <h3 class="card-title-sm">Registrar Ocorrência (Pix/CNPJ ou Premmia)</h3>
+          <form id="form-new-occurrence" class="form-grid-5">
+            <div class="field">
+              <label>Tipo</label>
+              <select id="occ-kind">
+                <option value="pix_cnpj">Pix / CNPJ (Falha QRLinx)</option>
+                <option value="premmia">Premmia (Troca de Moedas — 5 min)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Frentista</label>
+              <select id="occ-attendant"></select>
+            </div>
+            <div class="field">
+              <label>Data</label>
+              <input type="date" id="occ-date" />
+            </div>
+            <div class="field">
+              <label>Valor (R$)</label>
+              <input type="text" id="occ-amount" class="money-input" placeholder="0,00" required />
+            </div>
+            <div class="field">
+              <label>Situação</label>
+              <select id="occ-status"></select>
+            </div>
+            <div class="field span-2">
+              <label id="occ-ref-label">Ref. WhatsApp (horário / remetente)</label>
+              <input type="text" id="occ-ref" placeholder="Ex: Comprovante 14:18 no grupo" />
+            </div>
+            <div class="field span-2">
+              <label>Observação</label>
+              <input type="text" id="occ-notes" placeholder="Ex: Cliente demorou no app Premmia, baixa automática em dinheiro" />
+            </div>
+            <div class="field align-end">
+              <button type="submit" class="btn btn-primary btn-full">+ Registrar</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="filter-pills" id="occ-kind-filter">
+              <button class="chip active" data-kind="all">Todos</button>
+              <button class="chip" data-kind="pix_cnpj">Pix / CNPJ</button>
+              <button class="chip" data-kind="premmia">Premmia (Troca de Moedas)</button>
+            </div>
+            <div class="filter-pills" id="occ-status-filter">
+              <button class="chip active" data-status="pendentes">Só Pendentes</button>
+              <button class="chip" data-status="all">Todos os Status</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Tipo</th>
+                  <th>Frentista</th>
+                  <th class="right">Valor</th>
+                  <th>Situação (alterar em 1 clique)</th>
+                  <th>Ref. / Observação</th>
+                  <th class="right">Ação</th>
+                </tr>
+              </thead>
+              <tbody id="occurrences-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: HISTÓRICO & EQUIPE -->
+      <section class="view" id="view-history">
+        <div class="view-header">
+          <div>
+            <h2>Histórico, Extrato por Frentista &amp; Equipe</h2>
+            <p class="subtitle">Consulte fechamentos anteriores, mostre ao frentista exatamente quando ocorreu uma falta e gerencie os caixas ativos da equipe.</p>
+          </div>
+        </div>
+
+        <div class="subtabs" id="history-subtabs">
+          <button class="subtab active" data-subtab="extract">Extrato por Frentista</button>
+          <button class="subtab" data-subtab="closings">Fechamentos Anteriores</button>
+          <button class="subtab" data-subtab="team">Equipe &amp; Configurações</button>
+        </div>
+
+        <!-- Sub-aba 1: Extrato por Frentista -->
+        <div class="subtab-panel active" id="subtab-extract">
+          <div class="card">
+            <div class="card-header">
+              <div class="inline-add-row">
+                <label for="extract-attendant-select" style="white-space:nowrap;font-weight:600;">Selecionar Frentista:</label>
+                <select id="extract-attendant-select" class="compact-select"></select>
+              </div>
+              <button class="btn btn-outline btn-sm" id="btn-print-extract">Imprimir Extrato</button>
+            </div>
+
+            <div class="kpi-strip">
+              <div class="kpi-card">
+                <span class="kpi-label">Fechamentos Registrados</span>
+                <strong class="kpi-value mono" id="ext-total-entries">0</strong>
+              </div>
+              <div class="kpi-card kpi-danger">
+                <span class="kpi-label">Faltas Acumuladas</span>
+                <strong class="kpi-value mono" id="ext-total-shortage">R$ 0,00</strong>
+              </div>
+              <div class="kpi-card kpi-success">
+                <span class="kpi-label">Sobras Acumuladas</span>
+                <strong class="kpi-value mono" id="ext-total-surplus">R$ 0,00</strong>
+              </div>
+              <div class="kpi-card kpi-warning">
+                <span class="kpi-label">Em Aberto p/ Cobrar</span>
+                <strong class="kpi-value mono" id="ext-open-debt">R$ 0,00</strong>
+              </div>
+            </div>
+
+            <h4 class="mini-title" style="margin-top:16px;">Histórico de Fechamentos do Frentista</h4>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Data</th>
+                    <th class="right">Pedido Sistema</th>
+                    <th class="right">Entregue</th>
+                    <th class="right">Diferença</th>
+                    <th>Observação / Motivo</th>
+                  </tr>
+                </thead>
+                <tbody id="extract-entries-tbody"></tbody>
+              </table>
+            </div>
+
+            <h4 class="mini-title" style="margin-top:20px;">Faltas Herdadas (Cobrança)</h4>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Data</th>
+                    <th>Motivo</th>
+                    <th class="right">Valor</th>
+                    <th>Status</th>
+                    <th>Quitação</th>
+                  </tr>
+                </thead>
+                <tbody id="extract-shortages-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-aba 2: Fechamentos Anteriores -->
+        <div class="subtab-panel" id="subtab-closings">
+          <div class="card">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Data</th>
+                    <th>Progresso</th>
+                    <th class="right">Dinheiro</th>
+                    <th class="right">Moedas</th>
+                    <th class="right">Despesas</th>
+                    <th class="right">Falta Cx</th>
+                    <th class="right">Cx Físico</th>
+                    <th class="right">Cx Sistema</th>
+                    <th class="right">Diferença</th>
+                    <th class="right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody id="history-closings-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-aba 3: Equipe & Configurações -->
+        <div class="subtab-panel" id="subtab-team">
+          <div class="card">
+            <h3 class="card-title-sm">Configurações do Posto</h3>
+            <form id="form-settings" class="form-grid-4">
+              <div class="field span-2">
+                <label>Nome do Posto (aparece na Folha A4)</label>
+                <input type="text" id="set-station-name" />
+              </div>
+              <div class="field">
+                <label>Fundo de Troco Padrão (R$)</label>
+                <input type="text" id="set-change-fund" class="money-input" />
+              </div>
+              <div class="field align-end">
+                <button type="submit" class="btn btn-primary btn-full">Salvar Configurações</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title-sm">Adicionar Novo Frentista</h3>
+            <form id="form-new-attendant" class="form-grid-5">
+              <div class="field span-2">
+                <label>Nome do Frentista</label>
+                <input type="text" id="att-new-name" placeholder="Ex: Carlos Silva" required />
+              </div>
+              <div class="field">
+                <label>Turno Padrão</label>
+                <select id="att-new-shift">
+                  <option value="manha">Manhã</option>
+                  <option value="tarde">Tarde</option>
+                  <option value="intermediario">Intermediário</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Situação do Caixa</label>
+                <select id="att-new-status">
+                  <option value="ativo">Ativo (opera caixa)</option>
+                  <option value="treinamento">Em treinamento (sem caixa)</option>
+                </select>
+              </div>
+              <div class="field align-end">
+                <button type="submit" class="btn btn-primary btn-full">+ Adicionar</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title-sm">Equipe Cadastrada (8 ativos + novato / inativos)</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ordem</th>
+                    <th>Nome</th>
+                    <th>Turno</th>
+                    <th>Situação</th>
+                    <th>Observação</th>
+                    <th class="right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="team-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: EDITAR CAIXA DE UM FRENTISTA -->
+  <div class="modal-backdrop hidden no-print" id="modal-attendant">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-att-title">Frentista</h3>
+          <span class="subtitle" id="modal-att-subtitle"></span>
+        </div>
+        <button class="icon-btn" id="btn-close-att-modal" aria-label="Fechar">&times;</button>
+      </div>
+
+      <div class="modal-body modal-two-col">
+        <!-- Esquerda: Lançamentos -->
+        <div class="col-stack">
+          <div class="field highlight-field">
+            <label for="att-system-requested">Quanto o sistema (EMSYS/TAC) pediu deste frentista (R$)</label>
+            <input type="text" id="att-system-requested" class="money-input money-lg" placeholder="0,00" />
+          </div>
+
+          <!-- Sangrias Soltas & Malotes -->
+          <div class="subcard">
+            <div class="section-row">
+              <h4 class="mini-title">Sangrias Soltas &amp; Envelopes/Malotes</h4>
+              <strong class="mono" id="att-drops-total">R$ 0,00</strong>
+            </div>
+            <div id="att-drops-list" class="drops-list"></div>
+            <div class="inline-add-row">
+              <select id="att-new-drop-type" style="max-width:155px;">
+                <option value="sangria">Sangria solta</option>
+                <option value="malote">Envelope / Malote</option>
+              </select>
+              <input type="text" id="att-new-drop-amount" class="money-input" placeholder="Valor (R$)" />
+              <input type="text" id="att-new-drop-note" placeholder="Obs (opcional)" />
+              <button type="button" class="btn btn-primary btn-sm" id="btn-add-att-drop">+ Add</button>
+            </div>
+          </div>
+
+          <!-- Calculadora de cédulas e moedas (expansível) -->
+          <details class="subcard calc-details" id="att-calc-details">
+            <summary class="calc-summary">
+              <span>Calculadora de Cédulas e Moedas (opcional — somar notas/moedas do frentista)</span>
+              <strong class="mono" id="att-denoms-total">R$ 0,00</strong>
+            </summary>
+            <div class="calc-body">
+              <div class="denom-mini-grid" id="att-denom-grid"></div>
+              <div class="calc-actions">
+                <button type="button" class="btn btn-sm btn-outline" id="btn-att-denom-to-sangria">Mover total p/ Sangria</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-att-denom-to-malote">Mover total p/ Malote</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="btn-att-denom-clear">Zerar</button>
+              </div>
+              <small class="muted">Enquanto houver quantidades preenchidas aqui, elas já somam automaticamente no Total Entregue do frentista (ou use os botões acima para converter em um item de Sangria/Malote).</small>
+            </div>
+          </details>
+
+          <div class="field">
+            <label for="att-loose-cash">Dinheiro / Moedas extras no fechamento (valor direto, opcional)</label>
+            <input type="text" id="att-loose-cash" class="money-input" placeholder="0,00" />
+          </div>
+
+          <div class="field">
+            <label for="att-notes">Recado do frentista / Observação do turno</label>
+            <textarea id="att-notes" rows="3" placeholder="Ex: Deixou bilhete no malote sobre Pix CNPJ; erro de troco; aguardando print do Premmia..."></textarea>
+          </div>
+        </div>
+
+        <!-- Direita: Resultado, Transferência de Falta e Ocorrências -->
+        <div class="col-stack">
+          <div class="att-live-summary">
+            <div class="live-row">
+              <span>Pedido pelo sistema</span>
+              <strong class="mono" id="att-live-req">R$ 0,00</strong>
+            </div>
+            <div class="live-row">
+              <span>Entregue (sangrias + malote + moedas)</span>
+              <strong class="mono" id="att-live-deliv">R$ 0,00</strong>
+            </div>
+            <div class="live-diff neutral" id="att-live-diff-box">
+              <span id="att-live-diff-label">Diferença</span>
+              <strong class="mono" id="att-live-diff-value">R$ 0,00</strong>
+            </div>
+            <div class="live-subinfo hidden" id="att-live-justified-row">
+              <span>Pendências Pix/Premmia vinculadas: <b class="mono" id="att-live-justified">R$ 0,00</b></span>
+              <span>Saldo s/ justificativa: <b class="mono" id="att-live-unexplained">R$ 0,00</b></span>
+            </div>
+          </div>
+
+          <!-- Transferir falta para o caixa geral -->
+          <div class="subcard transfer-card hidden" id="att-transfer-box">
+            <h4 class="mini-title">Herdar Falta p/ Caixa Geral (A Cobrar)</h4>
+            <p class="small-text muted" id="att-transfer-status-text">Envie esta falta para sua lista de cobrança (com nome, data e motivo) e ela já entra no seu Caixa Geral.</p>
+            <div class="field">
+              <label>Motivo da Falta</label>
+              <select id="att-transfer-category">
+                <option value="impericia">Imperícia / Troco errado / Negligência</option>
+                <option value="premmia">Premmia (Aguardando Troca de Moedas)</option>
+                <option value="pix_cnpj">Pix / CNPJ sem comprovante</option>
+                <option value="outro">Outro motivo</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Descrição para cobrança</label>
+              <input type="text" id="att-transfer-reason" placeholder="Ex: Falta de troco no turno da tarde" />
+            </div>
+            <button type="button" class="btn btn-danger btn-full" id="btn-transfer-shortage">
+              Transferir Falta p/ Meu Caixa Geral
+            </button>
+          </div>
+
+          <!-- Ocorrências rápidas do frentista -->
+          <div class="subcard">
+            <div class="section-row">
+              <h4 class="mini-title">Pix/CNPJ &amp; Premmia deste Caixa</h4>
+            </div>
+            <div id="att-occ-list" class="mini-occ-list"></div>
+            <div class="quick-occ-actions">
+              <button type="button" class="btn btn-sm btn-outline" id="btn-quick-pix">+ Pix / CNPJ</button>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-quick-premmia">+ Premmia (Troca)</button>
+            </div>
+            <div id="quick-occ-form" class="quick-occ-form hidden">
+              <input type="hidden" id="qocc-kind" />
+              <div class="section-row">
+                <strong id="qocc-title" class="small-text">Novo registro</strong>
+                <button type="button" class="btn-link" id="btn-cancel-qocc">Cancelar</button>
+              </div>
+              <div class="inline-add-row">
+                <input type="text" id="qocc-amount" class="money-input" placeholder="Valor (R$)" />
+                <select id="qocc-status"></select>
+              </div>
+              <input type="text" id="qocc-ref" placeholder="Ref. WhatsApp / Portal do Frentista" />
+              <button type="button" class="btn btn-sm btn-primary btn-full" id="btn-save-qocc">Salvar Ocorrência</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-outline" id="btn-cancel-att-modal">Cancelar</button>
+        <button class="btn btn-primary" id="btn-save-att-modal">Salvar Caixa do Frentista</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PRÉ-VISUALIZAÇÃO DA FOLHA A4 ("ESPINHA DORSAL") -->
+  <div class="modal-backdrop hidden no-print" id="modal-a4">
+    <div class="modal modal-xl">
+      <div class="modal-header">
+        <div>
+          <h3>Folha A4 — Espinha Dorsal dos Caixas</h3>
+          <span class="subtitle">Divisão em quadrados iguais de toda a folha A4 para conferência e arquivo.</span>
+        </div>
+        <div class="header-actions">
+          <select id="a4-layout-select" class="compact-select">
+            <option value="auto">Grade Automática (2×4 p/ 8 | 3×3 p/ 9)</option>
+            <option value="2x4">2 colunas × 4 linhas (8 zonas)</option>
+            <option value="3x3">3 colunas × 3 linhas (9 zonas)</option>
+            <option value="2x5">2 colunas × 5 linhas (10 zonas)</option>
+          </select>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="a4-include-summary" checked />
+            Incluir resumo do Caixa Geral
+          </label>
+          <button class="btn btn-primary" id="btn-print-a4-now">Imprimir / Salvar PDF</button>
+          <button class="icon-btn" id="btn-close-a4" aria-label="Fechar">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body a4-preview-stage">
+        <div id="a4-preview-container"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ÁREA EXCLUSIVA DE IMPRESSÃO A4 / EXTRATO -->
+  <div id="print-root" class="print-only"></div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden no-print"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

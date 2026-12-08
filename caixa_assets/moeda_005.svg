@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <defs>
+    <linearGradient id="copper05" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2be9c"/>
+      <stop offset="55%" stop-color="#d8885c"/>
+      <stop offset="100%" stop-color="#b8643a"/>
+    </linearGradient>
+    <clipPath id="c05">
+      <circle cx="60" cy="60" r="45"/>
+    </clipPath>
+  </defs>
+  <!-- Moeda cobre avermelhado (R$ 0,05) -->
+  <circle cx="60" cy="60" r="53" fill="url(#copper05)" stroke="#7d3b1b" stroke-width="4"/>
+  <circle cx="60" cy="60" r="45" fill="none" stroke="#8e4623" stroke-width="2.2" opacity="0.75"/>
+  <g clip-path="url(#c05)">
+    <path d="M 76 14 C 91 40, 91 80, 76 106 L 112 106 L 112 14 Z" fill="#a8552d" opacity="0.45"/>
+    <line x1="17" y1="86" x2="46" y2="104" stroke="#8e4623" stroke-width="2.4" opacity="0.45"/>
+    <circle cx="92" cy="50" r="2.2" fill="#5e2a10" opacity="0.65"/>
+    <circle cx="95" cy="62" r="1.9" fill="#5e2a10" opacity="0.65"/>
+  </g>
+  <text x="58" y="67" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="40" fill="#54240d">5</text>
+  <text x="60" y="84" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="10" letter-spacing="0.7" fill="#632c11">CENTAVOS</text>
+</svg>
