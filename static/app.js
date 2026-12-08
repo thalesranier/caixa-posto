@@ -232,8 +232,8 @@ async function bootstrap() {
 
     await loadClosing();
 
-    // Verificação silenciosa de atualização em segundo plano (não incomoda se estiver offline)
-    setTimeout(() => checkUpdates(true), 1200);
+    // Verifica imediatamente no repositório assim que o programa abre
+    checkUpdates(true);
   } catch (err) {
     showToast(`Falha ao iniciar: ${err.message}`, "error");
   }
@@ -1653,8 +1653,9 @@ async function checkUpdates(silent = false) {
     const pill = $("sidebar-version-pill");
 
     if (info.ok && info.update_available) {
-      pill.textContent = `Nova v${info.latest_version}`;
-      pill.classList.add("has-update");
+      btn.classList.add("btn-update-available");
+      btn.title = `Nova versão v${info.latest_version} disponível — clique para atualizar agora`;
+      pill.textContent = `v${info.latest_version}`;
       $("update-banner-title").textContent = `Nova versão disponível: v${info.latest_version} (atual: v${info.current_version})`;
       $("update-banner-notes").textContent = info.notes || "Melhorias e correções disponíveis no GitHub.";
       $("update-banner").classList.remove("hidden");
@@ -1662,8 +1663,9 @@ async function checkUpdates(silent = false) {
         showToast(`Nova versão v${info.latest_version} encontrada!`, "success");
       }
     } else {
+      btn.classList.remove("btn-update-available");
+      btn.title = "Verificar se há nova versão no GitHub";
       pill.textContent = `v${info.current_version || state.versionInfo.version}`;
-      pill.classList.remove("has-update");
       $("update-banner").classList.add("hidden");
       if (!silent) {
         if (info.offline) {
@@ -1676,7 +1678,14 @@ async function checkUpdates(silent = false) {
       }
     }
   } catch (err) {
-    if (!silent) showToast(`Erro ao verificar atualização: ${err.message}`, "error");
+    if (!silent) {
+      const msg = String(err.message || "");
+      if (msg.toLowerCase().includes("rota não encontrada") || msg.includes("404")) {
+        showToast("Reinicie o programa (clique em Encerrar Programa e abra de novo) para ativar o atualizador.", "error");
+      } else {
+        showToast(`Erro ao verificar atualização: ${msg}`, "error");
+      }
+    }
   } finally {
     if (!silent) btn.disabled = false;
   }
@@ -2040,8 +2049,14 @@ function bindEvents() {
   $("btn-open-a4-sidebar").addEventListener("click", openA4Preview);
   $("btn-open-a4-grid").addEventListener("click", openA4Preview);
 
-  // Atualização automática
-  $("btn-check-update").addEventListener("click", () => checkUpdates(false));
+  // Atualização automática: se já há nova versão (botão verde), aplica direto; senão verifica
+  $("btn-check-update").addEventListener("click", () => {
+    if (state.updateInfo && state.updateInfo.ok && state.updateInfo.update_available) {
+      applyUpdateNow();
+    } else {
+      checkUpdates(false);
+    }
+  });
   $("btn-apply-update").addEventListener("click", applyUpdateNow);
   $("btn-dismiss-update").addEventListener("click", () => $("update-banner").classList.add("hidden"));
 

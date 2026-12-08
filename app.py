@@ -112,18 +112,31 @@ def open_app_window(url: str) -> None:
     webbrowser.open(url)
 
 
-def is_existing_instance_running(port: int) -> bool:
-    """Verifica se o Caixa do Posto já está rodando na porta informada."""
+def check_existing_instance(port: int) -> tuple[bool, str]:
+    """Verifica se o Caixa do Posto já está rodando e retorna (rodando, versao)."""
     import urllib.request
 
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=0.6) as resp:
             if resp.status == 200:
                 payload = json.loads(resp.read().decode("utf-8"))
-                return payload.get("app") == "caixa-posto"
+                if payload.get("app") == "caixa-posto":
+                    return True, str(payload.get("version", "")).strip()
     except Exception:
-        return False
-    return False
+        return False, ""
+    return False, ""
+
+
+def request_shutdown_existing(port: int) -> None:
+    """Pede para uma instância antiga na mesma porta encerrar para subir a versão nova."""
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"{}", method="POST")
+        with urllib.request.urlopen(req, timeout=1.0):
+            pass
+    except Exception:
+        pass
 
 
 def safe_print(*args: Any, **kwargs: Any) -> None:
@@ -1057,16 +1070,23 @@ def main() -> None:
         wait_for_port_release(args.port, timeout=8.0)
 
     db.init_db()
+    ver = updater.get_local_version_info()["version"]
 
-    # Se já existe uma instância rodando na porta padrão, apenas abre a janela do app
-    if not args.no_browser and args.wait_pid == 0 and is_existing_instance_running(args.port):
-        open_app_window(f"http://127.0.0.1:{args.port}")
-        return
+    # Se já existe uma instância rodando na porta padrão:
+    # - mesma versão: apenas abre a janela do app
+    # - versão antiga (ex: após atualizar os arquivos): encerra a antiga e sobe a nova
+    if not args.no_browser and args.wait_pid == 0:
+        running, running_ver = check_existing_instance(args.port)
+        if running:
+            if running_ver == ver:
+                open_app_window(f"http://127.0.0.1:{args.port}")
+                return
+            request_shutdown_existing(args.port)
+            wait_for_port_release(args.port, timeout=6.0)
 
     port = find_free_port(args.port)
     server = ReusableThreadingHTTPServer(("127.0.0.1", port), CaixaRequestHandler)
     url = f"http://127.0.0.1:{port}"
-    ver = updater.get_local_version_info()["version"]
 
     safe_print("=" * 56)
     safe_print(f"  CAIXA DO POSTO v{ver} — Sistema de Conferência Diária")

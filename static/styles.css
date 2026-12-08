@@ -481,8 +481,20 @@ html, body {
   color: #e2e8f0;
 }
 
-.version-pill.has-update {
-  background: #16a34a;
+.btn-update-available {
+  background: #16a34a !important;
+  color: #ffffff !important;
+  border-color: #22c55e !important;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.25);
+}
+
+.btn-update-available:hover {
+  background: #15803d !important;
+  color: #ffffff !important;
+}
+
+.btn-update-available .version-pill {
+  background: rgba(255, 255, 255, 0.24);
   color: #ffffff;
 }
 

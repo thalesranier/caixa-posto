@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "released_at": "2026-12-08",
-  "notes": "Sistema de atualização automática via GitHub com backup automático do banco de dados."
+  "notes": "Botão Atualizar fica verde quando há nova versão, verificação imediata ao abrir e reinício automático de instância antiga."
 }
