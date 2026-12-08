@@ -28,6 +28,10 @@ const state = {
 
   // Extrato do frentista atual (para impressão)
   currentExtract: null,
+
+  // Versão e atualização
+  versionInfo: { version: "1.1.0", released_at: "", notes: "" },
+  updateInfo: null,
 };
 
 const SHIFT_LABELS = {
@@ -208,11 +212,13 @@ async function bootstrap() {
     const data = await api("/api/bootstrap");
     state.today = data.today;
     state.closingDate = data.today;
+    state.versionInfo = data.version_info || state.versionInfo;
     state.denominations = data.denominations;
     state.settings = data.settings;
     state.attendants = data.attendants;
     updateBadges(data.badges);
 
+    $("sidebar-version-pill").textContent = `v${state.versionInfo.version}`;
     $("closing-date-input").value = state.closingDate;
     $("sh-date").value = state.today;
     $("exp-date").value = state.today;
@@ -225,6 +231,9 @@ async function bootstrap() {
     populateOccStatusSelect("occ-status", "pix_cnpj");
 
     await loadClosing();
+
+    // Verificação silenciosa de atualização em segundo plano (não incomoda se estiver offline)
+    setTimeout(() => checkUpdates(true), 1200);
   } catch (err) {
     showToast(`Falha ao iniciar: ${err.message}`, "error");
   }
@@ -1630,6 +1639,87 @@ function printAttendantExtract() {
   window.print();
 }
 
+// ==================== ATUALIZAÇÃO AUTOMÁTICA ====================
+
+async function checkUpdates(silent = false) {
+  const btn = $("btn-check-update");
+  if (!silent) {
+    btn.disabled = true;
+    showToast("Verificando atualizações no GitHub...", "default");
+  }
+  try {
+    const info = await api("/api/update/check");
+    state.updateInfo = info;
+    const pill = $("sidebar-version-pill");
+
+    if (info.ok && info.update_available) {
+      pill.textContent = `Nova v${info.latest_version}`;
+      pill.classList.add("has-update");
+      $("update-banner-title").textContent = `Nova versão disponível: v${info.latest_version} (atual: v${info.current_version})`;
+      $("update-banner-notes").textContent = info.notes || "Melhorias e correções disponíveis no GitHub.";
+      $("update-banner").classList.remove("hidden");
+      if (!silent) {
+        showToast(`Nova versão v${info.latest_version} encontrada!`, "success");
+      }
+    } else {
+      pill.textContent = `v${info.current_version || state.versionInfo.version}`;
+      pill.classList.remove("has-update");
+      $("update-banner").classList.add("hidden");
+      if (!silent) {
+        if (info.offline) {
+          showToast("Sem internet no momento — não foi possível consultar o GitHub.", "default");
+        } else if (!info.ok) {
+          showToast(info.error || "Não foi possível verificar atualizações.", "error");
+        } else {
+          showToast(`Você já está na versão mais recente (v${info.current_version})!`, "success");
+        }
+      }
+    }
+  } catch (err) {
+    if (!silent) showToast(`Erro ao verificar atualização: ${err.message}`, "error");
+  } finally {
+    if (!silent) btn.disabled = false;
+  }
+}
+
+async function applyUpdateNow() {
+  const latest = state.updateInfo && state.updateInfo.latest_version ? `v${state.updateInfo.latest_version}` : "a nova versão";
+  if (!confirm(`Atualizar o Caixa do Posto para ${latest} agora?\n\nUm backup automático do seu banco de dados será salvo antes da atualização.`)) {
+    return;
+  }
+
+  $("modal-updating").classList.remove("hidden");
+  $("updating-status-text").textContent = "Fazendo backup do banco e baixando nova versão...";
+
+  try {
+    const res = await api("/api/update/apply", { method: "POST" });
+    $("updating-status-text").textContent = `Atualizado para v${res.new_version}! Reiniciando aplicativo...`;
+
+    // Aguarda o servidor reiniciar na mesma porta e recarrega a interface
+    const startedAt = Date.now();
+    const waitRestart = async () => {
+      await new Promise((r) => setTimeout(r, 900));
+      while (Date.now() - startedAt < 20000) {
+        try {
+          const h = await fetch(`/api/health?t=${Date.now()}`, { cache: "no-store" });
+          if (h.ok) {
+            window.location.reload();
+            return;
+          }
+        } catch {
+          // Servidor ainda reiniciando
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      $("updating-status-text").textContent = "Atualização concluída! Feche e abra novamente o Caixa do Posto.";
+    };
+    waitRestart();
+  } catch (err) {
+    $("modal-updating").classList.add("hidden");
+    showToast(`Erro ao atualizar: ${err.message}`, "error");
+  }
+}
+
 // ==================== EVENTOS ====================
 
 function bindEvents() {
@@ -1949,6 +2039,11 @@ function bindEvents() {
   // Folha A4
   $("btn-open-a4-sidebar").addEventListener("click", openA4Preview);
   $("btn-open-a4-grid").addEventListener("click", openA4Preview);
+
+  // Atualização automática
+  $("btn-check-update").addEventListener("click", () => checkUpdates(false));
+  $("btn-apply-update").addEventListener("click", applyUpdateNow);
+  $("btn-dismiss-update").addEventListener("click", () => $("update-banner").classList.add("hidden"));
 
   // Encerrar servidor oculto
   $("btn-shutdown-app").addEventListener("click", async () => {

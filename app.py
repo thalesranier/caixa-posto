@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import db
+import updater
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 ASSETS_DIR = Path(__file__).resolve().parent / "caixa_assets"
@@ -201,7 +207,17 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
-            self.send_json({"ok": True, "app": "caixa-posto"})
+            self.send_json(
+                {
+                    "ok": True,
+                    "app": "caixa-posto",
+                    "version": updater.get_local_version_info()["version"],
+                }
+            )
+            return
+
+        if path == "/api/update/check":
+            self.send_json(updater.check_for_updates())
             return
 
         try:
@@ -210,6 +226,7 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                     self.send_json(
                         {
                             "today": db.today_iso(),
+                            "version_info": updater.get_local_version_info(),
                             "denominations": [
                                 {"key": k, "label": lbl, "value": val, "kind": kind, "icon": icon}
                                 for k, lbl, val, kind, icon in db.DENOMINATIONS
@@ -493,6 +510,26 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/shutdown":
             self.send_json({"ok": True, "message": "Encerrando Caixa do Posto..."})
             threading.Timer(0.25, self.server.shutdown).start()
+            return
+
+        if path == "/api/update/apply":
+            try:
+                result = updater.apply_update()
+            except Exception as exc:
+                self.send_error_json(f"Falha ao atualizar: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            port = self.server.server_address[1]
+            result["restarting"] = True
+            self.send_json(result)
+
+            def _restart() -> None:
+                try:
+                    updater.spawn_restarted_server(port, os.getpid())
+                finally:
+                    self.server.shutdown()
+
+            threading.Timer(0.35, _restart).start()
             return
 
         try:
@@ -998,25 +1035,41 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
             self.send_error_json(f"Erro interno: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
+def wait_for_port_release(port: int, timeout: float = 8.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return
+            except OSError:
+                time.sleep(0.2)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Caixa do Posto — Controle Diário de Caixa")
     parser.add_argument("--port", type=int, default=8765, help="Porta preferencial (padrão: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Não abrir janela do navegador automaticamente")
+    parser.add_argument("--wait-pid", type=int, default=0, help="Aguarda encerramento de instância anterior")
     args = parser.parse_args()
+
+    if args.wait_pid > 0:
+        wait_for_port_release(args.port, timeout=8.0)
 
     db.init_db()
 
     # Se já existe uma instância rodando na porta padrão, apenas abre a janela do app
-    if not args.no_browser and is_existing_instance_running(args.port):
+    if not args.no_browser and args.wait_pid == 0 and is_existing_instance_running(args.port):
         open_app_window(f"http://127.0.0.1:{args.port}")
         return
 
     port = find_free_port(args.port)
-    server = ThreadingHTTPServer(("127.0.0.1", port), CaixaRequestHandler)
+    server = ReusableThreadingHTTPServer(("127.0.0.1", port), CaixaRequestHandler)
     url = f"http://127.0.0.1:{port}"
+    ver = updater.get_local_version_info()["version"]
 
     safe_print("=" * 56)
-    safe_print("  CAIXA DO POSTO — Sistema de Conferência Diária")
+    safe_print(f"  CAIXA DO POSTO v{ver} — Sistema de Conferência Diária")
     safe_print(f"  Rodando em: {url}")
     safe_print(f"  Banco de dados: {db.DB_PATH}")
     safe_print("  Pressione Ctrl+C para encerrar.")

@@ -69,6 +69,11 @@
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Baixar Backup (.db)
         </a>
+        <button class="btn btn-ghost-dark btn-full" id="btn-check-update" title="Verificar se há nova versão no GitHub">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          <span>Atualizar</span>
+          <span class="version-pill" id="sidebar-version-pill">v1.1.0</span>
+        </button>
         <button class="btn btn-ghost-dark btn-full btn-shutdown" id="btn-shutdown-app" title="Encerra o servidor em segundo plano">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
           Encerrar Programa
@@ -78,6 +83,18 @@
 
     <!-- Conteúdo Principal -->
     <main class="main-area">
+      <!-- Banner de Atualização Disponível -->
+      <div class="update-banner hidden" id="update-banner">
+        <div class="update-banner-text">
+          <strong id="update-banner-title">Nova versão disponível!</strong>
+          <span id="update-banner-notes"></span>
+        </div>
+        <div class="banner-actions">
+          <button class="btn btn-sm btn-success" id="btn-apply-update">Atualizar Agora</button>
+          <button class="btn btn-sm btn-outline" id="btn-dismiss-update">Depois</button>
+        </div>
+      </div>
+
       <!-- Barra Superior de Data do Caixa -->
       <header class="topbar" id="closing-topbar">
         <div class="topbar-left">
@@ -934,6 +951,20 @@
       </div>
       <div class="modal-body a4-preview-stage">
         <div id="a4-preview-container"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PROGRESSO DE ATUALIZAÇÃO -->
+  <div class="modal-backdrop hidden no-print" id="modal-updating">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3>Atualizando Caixa do Posto</h3>
+      </div>
+      <div class="modal-body" style="text-align:center;padding:28px 24px;">
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="updating-status-text" style="font-weight:600;margin:14px 0 6px;">Fazendo backup do banco e baixando nova versão...</p>
+        <p class="small-text muted" style="margin:0;">Seus dados em <code>data/caixa_posto.db</code> ficam 100% preservados.</p>
       </div>
     </div>
   </div>

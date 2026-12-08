@@ -11,6 +11,7 @@ Sistema local (100% offline) desenvolvido para conferência diária de caixas de
 - **Despesas (Fluxo Zimbra → Financeiro):** despesas pagas direto do caixa continuam contabilizando automaticamente até o financeiro dar baixa e arquivar a NF.
 - **Central Pix/CNPJ (QRLinx) & Premmia (Troca de Moedas):** marcador fixo do último Pix do WhatsApp lançado no EMSYS, controle nos 3 status do Pix/CNPJ e acompanhamento das Trocas de Moedas de Premmia.
 - **Histórico, Extrato por Frentista & Equipe:** extrato imprimível por colaborador, fechamentos anteriores, cadastro dinâmico da equipe (incluindo status *Em treinamento*) e backup em 1 clique do banco SQLite.
+- **Atualização Automática via GitHub:** ao abrir o programa (ou clicando em **Atualizar** no menu lateral), ele verifica automaticamente se existe uma versão mais nova no repositório público, faz backup automático de `data/caixa_posto.db` em `data/backups/`, aplica o código atualizado (preservando 100% dos seus dados) e reinicia na mesma janela — sem precisar de Git instalado no Windows.
 
 ## Como executar no Windows (sem janela preta do CMD)
 

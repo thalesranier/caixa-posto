@@ -1,0 +1,5 @@
+{
+  "version": "1.1.0",
+  "released_at": "2026-12-08",
+  "notes": "Sistema de atualização automática via GitHub com backup automático do banco de dados."
+}
