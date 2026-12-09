@@ -72,7 +72,7 @@
         <button class="btn btn-ghost-dark btn-full" id="btn-check-update" title="Verificar se há nova versão no GitHub">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           <span>Atualizar</span>
-          <span class="version-pill" id="sidebar-version-pill">v1.1.0</span>
+          <span class="version-pill" id="sidebar-version-pill">v1.2.0</span>
         </button>
         <button class="btn btn-ghost-dark btn-full btn-shutdown" id="btn-shutdown-app" title="Encerra o servidor em segundo plano">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
@@ -462,6 +462,7 @@
               <label>Categoria</label>
               <select id="exp-category">
                 <option value="Operacional">Operacional / Material</option>
+                <option value="PG Distribuidora">PG Distribuidora</option>
                 <option value="Limpeza">Limpeza</option>
                 <option value="Manutenção">Manutenção</option>
                 <option value="Alimentação/Água">Alimentação / Água</option>
@@ -474,12 +475,18 @@
               <select id="exp-status">
                 <option value="aguardando_envio">Aguardando envio da NF no Zimbra</option>
                 <option value="enviada_zimbra">NF já enviada via Zimbra — aguardando financeiro</option>
+                <option value="lancado_pg_stone">Lançado na conta PG DISTRB STONE</option>
               </select>
+            </div>
+            <div class="field">
+              <label>Autorizado por:</label>
+              <input type="text" id="exp-authorized-by" placeholder="Ex: Gerente / Diretoria" />
             </div>
             <div class="field">
               <label>Observação</label>
               <input type="text" id="exp-notes" placeholder="Opcional" />
             </div>
+            <div class="field span-4"></div>
             <div class="field align-end">
               <button type="submit" class="btn btn-primary btn-full">+ Lançar Despesa</button>
             </div>
@@ -492,6 +499,7 @@
               <button class="chip active" data-status="pendentes">Pendentes (Ativas no Caixa)</button>
               <button class="chip" data-status="aguardando_envio">Falta Enviar Zimbra</button>
               <button class="chip" data-status="enviada_zimbra">Enviadas (Aguardando Fin.)</button>
+              <button class="chip" data-status="lancado_pg_stone">PG DISTRB STONE</button>
               <button class="chip" data-status="baixada">Baixadas / Arquivadas</button>
               <button class="chip" data-status="all">Todas</button>
             </div>
@@ -502,6 +510,7 @@
                 <tr>
                   <th>Data</th>
                   <th>Descrição</th>
+                  <th>Autorizado por</th>
                   <th>NF / Obs</th>
                   <th class="right">Valor</th>
                   <th>Status</th>
@@ -762,7 +771,8 @@
           </div>
 
           <div class="card">
-            <h3 class="card-title-sm">Equipe Cadastrada (8 ativos + novato / inativos)</h3>
+            <h3 class="card-title-sm">Equipe Cadastrada</h3>
+            <p class="subtitle" style="margin:-6px 0 12px;">Novos frentistas e edições de nome/turno valem somente a partir de hoje (para caixas futuros), preservando intacto o histórico dos dias anteriores.</p>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
@@ -771,6 +781,7 @@
                     <th>Nome</th>
                     <th>Turno</th>
                     <th>Situação</th>
+                    <th>Ativo a partir de</th>
                     <th>Observação</th>
                     <th class="right">Ações</th>
                   </tr>

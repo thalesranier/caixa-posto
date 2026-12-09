@@ -1,5 +1,5 @@
 {
-  "version": "1.1.1",
+  "version": "1.2.0",
   "released_at": "2026-12-08",
-  "notes": "Botão Atualizar fica verde quando há nova versão, verificação imediata ao abrir e reinício automático de instância antiga."
+  "notes": "Auto-save no Caixa Geral, Despesas com PG Distribuidora / PG DISTRB STONE / Autorizado por, histórico congelado por data na Equipe e botões FOLGA/ATESTADO com animação de faixas."
 }

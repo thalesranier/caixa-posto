@@ -110,6 +110,7 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'ativo',
                 display_order INTEGER NOT NULL DEFAULT 0,
                 notes TEXT NOT NULL DEFAULT '',
+                active_from TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -140,6 +141,9 @@ def init_db() -> None:
                 loose_cash REAL NOT NULL DEFAULT 0,
                 notes TEXT NOT NULL DEFAULT '',
                 shortage_transferred INTEGER NOT NULL DEFAULT 0,
+                snapshot_name TEXT NOT NULL DEFAULT '',
+                snapshot_shift TEXT NOT NULL DEFAULT '',
+                absence_type TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 UNIQUE(closing_id, attendant_id),
                 FOREIGN KEY (closing_id) REFERENCES daily_closings(id) ON DELETE CASCADE,
@@ -153,6 +157,7 @@ def init_db() -> None:
                 amount REAL NOT NULL,
                 category TEXT NOT NULL DEFAULT 'Operacional',
                 invoice_number TEXT NOT NULL DEFAULT '',
+                authorized_by TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'aguardando_envio',
                 sent_at TEXT NOT NULL DEFAULT '',
                 settled_at TEXT NOT NULL DEFAULT '',
@@ -210,31 +215,58 @@ def init_db() -> None:
                 (k, v),
             )
 
+        # Migrações incrementais de colunas para bancos existentes
+        ensure_column(conn, "attendants", "active_from", "TEXT NOT NULL DEFAULT ''")
+        ensure_column(conn, "attendant_closings", "snapshot_name", "TEXT NOT NULL DEFAULT ''")
+        ensure_column(conn, "attendant_closings", "snapshot_shift", "TEXT NOT NULL DEFAULT ''")
+        ensure_column(conn, "attendant_closings", "absence_type", "TEXT NOT NULL DEFAULT ''")
+        ensure_column(conn, "expenses", "authorized_by", "TEXT NOT NULL DEFAULT ''")
+
         # Seed inicial dos 8 frentistas ativos + 1 novato intermediário
         count = conn.execute("SELECT COUNT(*) FROM attendants").fetchone()[0]
         if count == 0:
             ts = now_iso()
             initial_team = [
-                ("Frentista 1 (Manhã)", "manha", "ativo", 1, ""),
-                ("Frentista 2 (Manhã)", "manha", "ativo", 2, ""),
-                ("Frentista 3 (Manhã)", "manha", "ativo", 3, ""),
-                ("Frentista 4 (Manhã)", "manha", "ativo", 4, ""),
-                ("Frentista 5 (Tarde)", "tarde", "ativo", 5, ""),
-                ("Frentista 6 (Tarde)", "tarde", "ativo", 6, ""),
-                ("Frentista 7 (Tarde)", "tarde", "ativo", 7, ""),
-                ("Frentista 8 (Tarde)", "tarde", "ativo", 8, ""),
-                ("Frentista 9 (Novato)", "intermediario", "treinamento", 9, "Em treinamento — ativar caixa quando começar a operar"),
+                ("Frentista 1 (Manhã)", "manha", "ativo", 1, "", "2000-01-01"),
+                ("Frentista 2 (Manhã)", "manha", "ativo", 2, "", "2000-01-01"),
+                ("Frentista 3 (Manhã)", "manha", "ativo", 3, "", "2000-01-01"),
+                ("Frentista 4 (Manhã)", "manha", "ativo", 4, "", "2000-01-01"),
+                ("Frentista 5 (Tarde)", "tarde", "ativo", 5, "", "2000-01-01"),
+                ("Frentista 6 (Tarde)", "tarde", "ativo", 6, "", "2000-01-01"),
+                ("Frentista 7 (Tarde)", "tarde", "ativo", 7, "", "2000-01-01"),
+                ("Frentista 8 (Tarde)", "tarde", "ativo", 8, "", "2000-01-01"),
+                ("Frentista 9 (Novato)", "intermediario", "treinamento", 9, "Em treinamento — ativar caixa quando começar a operar", ""),
             ]
             conn.executemany(
                 """
-                INSERT INTO attendants (name, shift, status, display_order, notes, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO attendants (name, shift, status, display_order, notes, active_from, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                [(n, s, st, order, notes, ts) for n, s, st, order, notes in initial_team],
+                [(n, s, st, order, notes, af, ts) for n, s, st, order, notes, af in initial_team],
             )
+
+        # Preencher active_from retroativo para frentistas já ativos antes da v1.2.0
+        conn.execute(
+            "UPDATE attendants SET active_from = '2000-01-01' WHERE status = 'ativo' AND active_from = ''"
+        )
+        # Congelar snapshot_name/snapshot_shift nos attendant_closings existentes que ainda não tinham snapshot
+        conn.execute(
+            """
+            UPDATE attendant_closings
+            SET snapshot_name = COALESCE((SELECT a.name FROM attendants a WHERE a.id = attendant_closings.attendant_id), ''),
+                snapshot_shift = COALESCE((SELECT a.shift FROM attendants a WHERE a.id = attendant_closings.attendant_id), '')
+            WHERE snapshot_name = '' OR snapshot_shift = ''
+            """
+        )
 
         # Migração segura: unificar eventuais fechamentos antigos (manha/tarde) em 1 único por data ('dia')
         migrate_closings_to_single_per_day(conn)
+
+
+def ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def migrate_closings_to_single_per_day(conn: sqlite3.Connection) -> None:
@@ -382,7 +414,7 @@ def update_settings(conn: sqlite3.Connection, updates: dict[str, Any]) -> dict[s
 def list_attendants(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT id, name, shift, status, display_order, notes, created_at
+        SELECT id, name, shift, status, display_order, notes, active_from, created_at
         FROM attendants
         ORDER BY
             CASE status WHEN 'ativo' THEN 0 WHEN 'treinamento' THEN 1 ELSE 2 END,
@@ -425,10 +457,18 @@ def get_or_create_closing(conn: sqlite3.Connection, closing_date: str, period: s
 def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> dict[str, Any]:
     closing_id = closing["id"]
     closing_date = closing["closing_date"]
+    today = today_iso()
 
-    # Garantir que todo frentista ativo tenha um registro de caixa neste fechamento
+    # Garantir caixa somente para frentistas ativos cuja data active_from <= closing_date
+    # (novos frentistas contratados/ativados em data posterior NÃO aparecem em datas anteriores)
     active_attendants = conn.execute(
-        "SELECT id FROM attendants WHERE status = 'ativo' ORDER BY display_order ASC, id ASC"
+        """
+        SELECT id, name, shift FROM attendants
+        WHERE status = 'ativo'
+          AND (active_from = '' OR active_from <= ?)
+        ORDER BY display_order ASC, id ASC
+        """,
+        (closing_date,),
     ).fetchall()
     ts = now_iso()
     for att in active_attendants:
@@ -436,33 +476,60 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
             """
             INSERT OR IGNORE INTO attendant_closings (
                 closing_id, attendant_id, system_requested, drops_json,
-                denominations_json, loose_cash, notes, shortage_transferred, updated_at
-            ) VALUES (?, ?, 0, '[]', '{}', 0, '', 0, ?)
+                denominations_json, loose_cash, notes, shortage_transferred,
+                snapshot_name, snapshot_shift, absence_type, updated_at
+            ) VALUES (?, ?, 0, '[]', '{}', 0, '', 0, ?, ?, '', ?)
             """,
-            (closing_id, att["id"], ts),
+            (closing_id, att["id"], att["name"], att["shift"], ts),
         )
 
-    # Buscar todos os attendant_closings vinculados a este fechamento
-    # Inclui frentistas ativos + frentistas que tenham dados gravados neste fechamento (preserva histórico mesmo se inativado)
-    ac_rows = conn.execute(
-        """
-        SELECT ac.*, a.name AS attendant_name, a.shift AS attendant_shift,
-               a.status AS attendant_status, a.display_order
-        FROM attendant_closings ac
-        JOIN attendants a ON a.id = ac.attendant_id
-        WHERE ac.closing_id = ?
-          AND (
-              a.status = 'ativo'
-              OR ac.system_requested != 0
-              OR ac.loose_cash != 0
-              OR ac.drops_json != '[]'
-              OR ac.denominations_json != '{}'
-              OR ac.notes != ''
-          )
-        ORDER BY a.display_order ASC, a.id ASC
-        """,
-        (closing_id,),
-    ).fetchall()
+    # Buscar todos os attendant_closings válidos para esta data preservando snapshot histórico de nome/turno
+    if closing_date < today:
+        ac_rows = conn.execute(
+            """
+            SELECT ac.*,
+                   COALESCE(NULLIF(ac.snapshot_name, ''), a.name) AS attendant_name,
+                   COALESCE(NULLIF(ac.snapshot_shift, ''), a.shift) AS attendant_shift,
+                   a.status AS attendant_status, a.display_order, a.active_from
+            FROM attendant_closings ac
+            JOIN attendants a ON a.id = ac.attendant_id
+            WHERE ac.closing_id = ?
+              AND (
+                  (a.active_from = '' OR a.active_from <= ?)
+                  OR ac.system_requested != 0
+                  OR ac.loose_cash != 0
+                  OR ac.drops_json != '[]'
+                  OR ac.denominations_json != '{}'
+                  OR ac.notes != ''
+                  OR ac.absence_type != ''
+              )
+            ORDER BY a.display_order ASC, a.id ASC
+            """,
+            (closing_id, closing_date),
+        ).fetchall()
+    else:
+        ac_rows = conn.execute(
+            """
+            SELECT ac.*,
+                   COALESCE(NULLIF(ac.snapshot_name, ''), a.name) AS attendant_name,
+                   COALESCE(NULLIF(ac.snapshot_shift, ''), a.shift) AS attendant_shift,
+                   a.status AS attendant_status, a.display_order, a.active_from
+            FROM attendant_closings ac
+            JOIN attendants a ON a.id = ac.attendant_id
+            WHERE ac.closing_id = ?
+              AND (
+                  (a.status = 'ativo' AND (a.active_from = '' OR a.active_from <= ?))
+                  OR ac.system_requested != 0
+                  OR ac.loose_cash != 0
+                  OR ac.drops_json != '[]'
+                  OR ac.denominations_json != '{}'
+                  OR ac.notes != ''
+                  OR ac.absence_type != ''
+              )
+            ORDER BY a.display_order ASC, a.id ASC
+            """,
+            (closing_id, closing_date),
+        ).fetchall()
 
     # Ocorrências vinculadas a este fechamento ou data
     occ_rows = conn.execute(
@@ -498,9 +565,15 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
     sum_attendants_delivered = 0.0
     sum_attendants_shortage = 0.0
     sum_attendants_surplus = 0.0
+    absent_boxes = 0
 
     for r in ac_rows:
         item = dict(r)
+        absence_type = str(item.get("absence_type") or "").strip().lower()
+        if absence_type not in ("folga", "atestado"):
+            absence_type = ""
+        item["absence_type"] = absence_type
+
         drops = safe_json_loads(item["drops_json"], [])
         denoms = safe_json_loads(item["denominations_json"], {})
         drops_total = calc_drops_total(drops)
@@ -525,19 +598,24 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
         # Diferença após pendências justificadas (se estiver faltando)
         unexplained_diff = round(diff + pending_justified, 2) if diff < 0 else diff
 
-        if diff < -0.005:
-            status_label = "falta"
-            sum_attendants_shortage += abs(diff)
-        elif diff > 0.005:
-            status_label = "sobra"
-            sum_attendants_surplus += diff
-        elif system_req == 0 and total_delivered == 0:
-            status_label = "vazio"
+        if absence_type in ("folga", "atestado"):
+            # Caixa retido por FOLGA ou ATESTADO: não contabilizado nos totais da pista
+            status_label = absence_type
+            absent_boxes += 1
         else:
-            status_label = "bateu"
+            if diff < -0.005:
+                status_label = "falta"
+                sum_attendants_shortage += abs(diff)
+            elif diff > 0.005:
+                status_label = "sobra"
+                sum_attendants_surplus += diff
+            elif system_req == 0 and total_delivered == 0:
+                status_label = "vazio"
+            else:
+                status_label = "bateu"
 
-        sum_attendants_requested += system_req
-        sum_attendants_delivered += total_delivered
+            sum_attendants_requested += system_req
+            sum_attendants_delivered += total_delivered
 
         item["drops"] = drops
         item["denominations"] = denoms
@@ -621,8 +699,12 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
         "attendants_delivered": round(sum_attendants_delivered, 2),
         "attendants_shortage": round(sum_attendants_shortage, 2),
         "attendants_surplus": round(sum_attendants_surplus, 2),
-        "total_boxes": len(attendant_boxes),
-        "filled_boxes": sum(1 for b in attendant_boxes if b["box_status"] != "vazio"),
+        "total_boxes": len(attendant_boxes) - absent_boxes,
+        "all_boxes": len(attendant_boxes),
+        "absent_boxes": absent_boxes,
+        "filled_boxes": sum(
+            1 for b in attendant_boxes if b["box_status"] not in ("vazio", "folga", "atestado")
+        ),
     }
     return closing
 

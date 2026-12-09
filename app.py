@@ -272,7 +272,7 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         rows = conn.execute(
                             "SELECT * FROM expenses WHERE status != 'baixada' ORDER BY expense_date DESC, id DESC"
                         ).fetchall()
-                    elif status_filter in ("aguardando_envio", "enviada_zimbra", "baixada"):
+                    elif status_filter in ("aguardando_envio", "enviada_zimbra", "lancado_pg_stone", "baixada"):
                         rows = conn.execute(
                             "SELECT * FROM expenses WHERE status = ? ORDER BY expense_date DESC, id DESC",
                             (status_filter,),
@@ -425,6 +425,7 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                               OR ac.drops_json != '[]'
                               OR ac.denominations_json != '{}'
                               OR ac.notes != ''
+                              OR ac.absence_type != ''
                           )
                         ORDER BY dc.closing_date DESC, ac.id DESC
                         """,
@@ -436,6 +437,9 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                     total_surplus = 0.0
                     for br in box_rows:
                         b = dict(br)
+                        absence_type = str(b.get("absence_type") or "").strip().lower()
+                        if absence_type not in ("folga", "atestado"):
+                            absence_type = ""
                         drops = db.safe_json_loads(b["drops_json"], [])
                         denoms = db.safe_json_loads(b["denominations_json"], {})
                         delivered = round(
@@ -445,11 +449,12 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                             2,
                         )
                         req = round(float(b["system_requested"] or 0), 2)
-                        diff = round(delivered - req, 2)
-                        if diff < -0.005:
-                            total_shortage += abs(diff)
-                        elif diff > 0.005:
-                            total_surplus += diff
+                        diff = 0.0 if absence_type else round(delivered - req, 2)
+                        if not absence_type:
+                            if diff < -0.005:
+                                total_shortage += abs(diff)
+                            elif diff > 0.005:
+                                total_surplus += diff
                         entries.append(
                             {
                                 "id": b["id"],
@@ -459,6 +464,7 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                                 "system_requested": req,
                                 "total_delivered": delivered,
                                 "difference": diff,
+                                "absence_type": absence_type,
                                 "notes": b["notes"],
                                 "drops_count": len(drops),
                             }
@@ -560,17 +566,65 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         status = "ativo"
                     max_order = conn.execute("SELECT COALESCE(MAX(display_order), 0) FROM attendants").fetchone()[0]
                     notes = str(body.get("notes", "")).strip()
+                    # Novo frentista ativo só passa a valer a partir de hoje (ou da data informada), preservando datas anteriores
+                    raw_active_from = str(body.get("active_from", "")).strip()
+                    active_from = raw_active_from if raw_active_from else (db.today_iso() if status == "ativo" else "")
                     cur = conn.execute(
                         """
-                        INSERT INTO attendants (name, shift, status, display_order, notes, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO attendants (name, shift, status, display_order, notes, active_from, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (name, shift, status, max_order + 1, notes, db.now_iso()),
+                        (name, shift, status, max_order + 1, notes, active_from, db.now_iso()),
                     )
                     self.send_json(
                         {"id": cur.lastrowid, "attendants": db.list_attendants(conn)},
                         status=HTTPStatus.CREATED,
                     )
+                    return
+
+                if path.startswith("/api/closings/") and path.endswith("/autosave"):
+                    parts = path.strip("/").split("/")
+                    closing_id = int(parts[2])
+                    existing = conn.execute("SELECT * FROM daily_closings WHERE id = ?", (closing_id,)).fetchone()
+                    if not existing:
+                        self.send_error_json("Fechamento não encontrado", HTTPStatus.NOT_FOUND)
+                        return
+                    system_req = parse_float(body.get("system_cash_requested"), existing["system_cash_requested"])
+                    change_fund = parse_float(body.get("change_fund"), existing["change_fund"])
+                    supplies = parse_float(body.get("supplies_amount"), existing["supplies_amount"])
+                    extra_shortage = parse_float(body.get("extra_shortage_manual"), existing["extra_shortage_manual"])
+                    denoms_json = (
+                        json.dumps(body["denominations"], ensure_ascii=False)
+                        if "denominations" in body and isinstance(body["denominations"], dict)
+                        else existing["denominations_json"]
+                    )
+                    bags_json = (
+                        json.dumps(body["sealed_bags"], ensure_ascii=False)
+                        if "sealed_bags" in body and isinstance(body["sealed_bags"], list)
+                        else existing["sealed_bags_json"]
+                    )
+                    notes = str(body.get("notes", existing["notes"]))
+                    conn.execute(
+                        """
+                        UPDATE daily_closings
+                        SET system_cash_requested = ?, change_fund = ?, denominations_json = ?,
+                            sealed_bags_json = ?, supplies_amount = ?, extra_shortage_manual = ?,
+                            notes = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            system_req,
+                            change_fund,
+                            denoms_json,
+                            bags_json,
+                            supplies,
+                            extra_shortage,
+                            notes,
+                            db.now_iso(),
+                            closing_id,
+                        ),
+                    )
+                    self.send_json({"ok": True})
                     return
 
                 if path.startswith("/api/attendant-closings/") and path.endswith("/transfer-shortage"):
@@ -666,21 +720,34 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                     expense_date = str(body.get("expense_date", db.today_iso())) or db.today_iso()
                     category = str(body.get("category", "Operacional")).strip() or "Operacional"
                     invoice_number = str(body.get("invoice_number", "")).strip()
+                    authorized_by = str(body.get("authorized_by", "")).strip()
                     status = str(body.get("status", "aguardando_envio"))
-                    if status not in ("aguardando_envio", "enviada_zimbra", "baixada"):
+                    if status not in ("aguardando_envio", "enviada_zimbra", "lancado_pg_stone", "baixada"):
                         status = "aguardando_envio"
                     ts = db.now_iso()
-                    sent_at = ts if status in ("enviada_zimbra", "baixada") else ""
+                    sent_at = ts if status in ("enviada_zimbra", "lancado_pg_stone", "baixada") else ""
                     settled_at = ts if status == "baixada" else ""
                     notes = str(body.get("notes", "")).strip()
                     cur = conn.execute(
                         """
                         INSERT INTO expenses (
                             expense_date, description, amount, category, invoice_number,
-                            status, sent_at, settled_at, notes, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            authorized_by, status, sent_at, settled_at, notes, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (expense_date, desc, amount, category, invoice_number, status, sent_at, settled_at, notes, ts),
+                        (
+                            expense_date,
+                            desc,
+                            amount,
+                            category,
+                            invoice_number,
+                            authorized_by,
+                            status,
+                            sent_at,
+                            settled_at,
+                            notes,
+                            ts,
+                        ),
                     )
                     self.send_json(
                         {"id": cur.lastrowid, "badges": db.get_dashboard_badges(conn)},
@@ -780,13 +847,35 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         status = existing["status"]
                     display_order = int(body.get("display_order", existing["display_order"]) or existing["display_order"])
                     notes = str(body.get("notes", existing["notes"])).strip()
+                    today = db.today_iso()
+
+                    # Se ativou um frentista que não era ativo (ex: novato), passa a valer somente a partir de hoje
+                    active_from = existing["active_from"] or ""
+                    if "active_from" in body and str(body.get("active_from") or "").strip():
+                        active_from = str(body.get("active_from")).strip()
+                    elif status == "ativo" and existing["status"] != "ativo":
+                        active_from = today
+                    elif status == "ativo" and not active_from:
+                        active_from = today
+
                     conn.execute(
                         """
                         UPDATE attendants
-                        SET name = ?, shift = ?, status = ?, display_order = ?, notes = ?
+                        SET name = ?, shift = ?, status = ?, display_order = ?, notes = ?, active_from = ?
                         WHERE id = ?
                         """,
-                        (name, shift, status, display_order, notes, att_id),
+                        (name, shift, status, display_order, notes, active_from, att_id),
+                    )
+
+                    # Edições de nome/turno valem somente de hoje em diante (preserva datas passadas intactas!)
+                    conn.execute(
+                        """
+                        UPDATE attendant_closings
+                        SET snapshot_name = ?, snapshot_shift = ?
+                        WHERE attendant_id = ?
+                          AND closing_id IN (SELECT id FROM daily_closings WHERE closing_date >= ?)
+                        """,
+                        (name, shift, att_id, today),
                     )
                     self.send_json({"attendants": db.list_attendants(conn)})
                     return
@@ -865,14 +954,18 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         else existing["denominations_json"]
                     )
                     notes = str(body.get("notes", existing["notes"]))
+                    absence_type = existing["absence_type"] or ""
+                    if "absence_type" in body:
+                        raw_abs = str(body.get("absence_type") or "").strip().lower()
+                        absence_type = raw_abs if raw_abs in ("folga", "atestado") else ""
                     conn.execute(
                         """
                         UPDATE attendant_closings
                         SET system_requested = ?, drops_json = ?, denominations_json = ?,
-                            loose_cash = ?, notes = ?, updated_at = ?
+                            loose_cash = ?, notes = ?, absence_type = ?, updated_at = ?
                         WHERE id = ?
                         """,
-                        (system_req, drops_json, denoms_json, loose_cash, notes, db.now_iso(), ac_id),
+                        (system_req, drops_json, denoms_json, loose_cash, notes, absence_type, db.now_iso(), ac_id),
                     )
                     closing_row = conn.execute(
                         "SELECT * FROM daily_closings WHERE id = ?", (existing["closing_id"],)
@@ -896,9 +989,10 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                     expense_date = str(body.get("expense_date", existing["expense_date"])) or existing["expense_date"]
                     category = str(body.get("category", existing["category"])).strip() or existing["category"]
                     invoice_number = str(body.get("invoice_number", existing["invoice_number"])).strip()
+                    authorized_by = str(body.get("authorized_by", existing["authorized_by"])).strip()
                     notes = str(body.get("notes", existing["notes"])).strip()
                     status = str(body.get("status", existing["status"]))
-                    if status not in ("aguardando_envio", "enviada_zimbra", "baixada"):
+                    if status not in ("aguardando_envio", "enviada_zimbra", "lancado_pg_stone", "baixada"):
                         status = existing["status"]
 
                     sent_at = existing["sent_at"]
@@ -907,7 +1001,7 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                     if status == "aguardando_envio":
                         sent_at = ""
                         settled_at = ""
-                    elif status == "enviada_zimbra":
+                    elif status in ("enviada_zimbra", "lancado_pg_stone"):
                         if not sent_at:
                             sent_at = ts
                         settled_at = ""
@@ -921,10 +1015,22 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         """
                         UPDATE expenses
                         SET expense_date = ?, description = ?, amount = ?, category = ?,
-                            invoice_number = ?, status = ?, sent_at = ?, settled_at = ?, notes = ?
+                            invoice_number = ?, authorized_by = ?, status = ?, sent_at = ?, settled_at = ?, notes = ?
                         WHERE id = ?
                         """,
-                        (expense_date, desc, amount, category, invoice_number, status, sent_at, settled_at, notes, exp_id),
+                        (
+                            expense_date,
+                            desc,
+                            amount,
+                            category,
+                            invoice_number,
+                            authorized_by,
+                            status,
+                            sent_at,
+                            settled_at,
+                            notes,
+                            exp_id,
+                        ),
                     )
                     self.send_json({"ok": True, "badges": db.get_dashboard_badges(conn)})
                     return

@@ -20,6 +20,8 @@ const state = {
   mgrDenoms: {},
   mgrBags: [],
   mgrDirty: false,
+  mgrAutosaveTimer: null,
+  mgrSaving: false,
 
   // Filtros das listas
   shortageFilter: { status: "aberta", attendant_id: "" },
@@ -30,7 +32,7 @@ const state = {
   currentExtract: null,
 
   // Versão e atualização
-  versionInfo: { version: "1.1.0", released_at: "", notes: "" },
+  versionInfo: { version: "1.2.0", released_at: "", notes: "" },
   updateInfo: null,
 };
 
@@ -55,6 +57,7 @@ const PREMMIA_STATUSES = [
 const EXPENSE_STATUS_LABELS = {
   aguardando_envio: { label: "Falta enviar no Zimbra", cls: "tag-danger" },
   enviada_zimbra: { label: "Enviada Zimbra (Aguardando Fin.)", cls: "tag-warning" },
+  lancado_pg_stone: { label: "Lançado na conta PG DISTRB STONE", cls: "tag-info" },
   baixada: { label: "Baixada / NF Arquivada", cls: "tag-success" },
 };
 
@@ -179,7 +182,10 @@ function updateBadges(badges) {
 
 // ==================== NAVEGAÇÃO ====================
 
-function switchView(viewName) {
+async function switchView(viewName) {
+  if (state.view === "manager" && state.mgrDirty) {
+    await flushManagerAutosave();
+  }
   state.view = viewName;
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
@@ -309,11 +315,15 @@ function renderTopbarSummary() {
   if (!state.closing) return;
   const s = state.closing.summary;
 
-  // Progresso de caixas conferidos no dia
+  // Progresso de caixas conferidos no dia (exclui folga/atestado)
   const progEl = $("topbar-day-progress");
   const filled = s.filled_boxes || 0;
   const total = s.total_boxes || 0;
-  progEl.textContent = `${filled} / ${total} caixas conferidos`;
+  const absent = s.absent_boxes || 0;
+  progEl.textContent =
+    absent > 0
+      ? `${filled} / ${total} caixas conferidos (${absent} retido${absent > 1 ? "s" : ""})`
+      : `${filled} / ${total} caixas conferidos`;
   progEl.classList.remove("is-complete", "is-partial");
   if (total > 0 && filled >= total) {
     progEl.classList.add("is-complete");
@@ -339,6 +349,38 @@ function renderTopbarSummary() {
   }
 }
 
+function renderGridKpis() {
+  if (!state.closing) return;
+  const allBoxes = state.closing.attendant_boxes || [];
+  const s = state.closing.summary;
+  const activeCount = s.total_boxes ?? allBoxes.length;
+  const absentCount = s.absent_boxes || 0;
+  $("grid-count-tag").textContent =
+    absentCount > 0
+      ? `${activeCount} ativos • ${absentCount} folga/atestado`
+      : `${allBoxes.length} caixa${allBoxes.length === 1 ? "" : "s"}`;
+  $("kpi-pista-req").textContent = fmtMoney(s.attendants_requested);
+  $("kpi-pista-deliv").textContent = fmtMoney(s.attendants_delivered);
+  $("kpi-pista-shortage").textContent = fmtMoney(s.attendants_shortage);
+  $("kpi-pista-surplus").textContent = fmtMoney(s.attendants_surplus);
+}
+
+function buildAbsenceOverlayHtml(absenceType) {
+  const kind = absenceType === "atestado" ? "atestado" : "folga";
+  const label = kind === "atestado" ? "ATESTADO" : "FOLGA";
+  const strip = `${label} • ${label} • ${label} • ${label}`;
+  const openCls = absenceType ? "open" : "";
+  return `
+    <div class="absence-overlay kind-${kind} ${openCls}" aria-hidden="true">
+      <div class="absence-tape tl"><span>${strip}</span></div>
+      <div class="absence-tape tr"><span>${strip}</span></div>
+      <div class="absence-tape br"><span>${strip}</span></div>
+      <div class="absence-tape bl"><span>${strip}</span></div>
+      <div class="absence-stamp">${label}</div>
+    </div>
+  `;
+}
+
 function renderAttendantsGrid() {
   if (!state.closing) return;
   const allBoxes = state.closing.attendant_boxes || [];
@@ -347,12 +389,7 @@ function renderAttendantsGrid() {
       ? allBoxes
       : allBoxes.filter((b) => b.attendant_shift === state.gridShiftFilter);
 
-  const s = state.closing.summary;
-  $("grid-count-tag").textContent = `${allBoxes.length} caixa${allBoxes.length === 1 ? "" : "s"}`;
-  $("kpi-pista-req").textContent = fmtMoney(s.attendants_requested);
-  $("kpi-pista-deliv").textContent = fmtMoney(s.attendants_delivered);
-  $("kpi-pista-shortage").textContent = fmtMoney(s.attendants_shortage);
-  $("kpi-pista-surplus").textContent = fmtMoney(s.attendants_surplus);
+  renderGridKpis();
 
   const container = $("attendants-grid");
   container.classList.toggle("cols-3", boxes.length === 9);
@@ -365,6 +402,8 @@ function renderAttendantsGrid() {
   container.innerHTML = boxes
     .map((box) => {
       const shiftLbl = SHIFT_LABELS[box.attendant_shift] || box.attendant_shift;
+      const absType = box.absence_type || "";
+      const isAbsent = absType === "folga" || absType === "atestado";
       const dropsCount = (box.drops || []).filter((d) => d.type !== "malote").length;
       const bagsCount = (box.drops || []).filter((d) => d.type === "malote").length;
       const subDelivParts = [];
@@ -401,41 +440,130 @@ function renderAttendantsGrid() {
       }
 
       return `
-        <div class="zone-card status-${box.box_status}" data-ac-id="${box.id}">
+        <div class="zone-card status-${box.box_status} ${isAbsent ? "is-absent" : ""}" data-ac-id="${box.id}">
           <div class="zone-head">
             <span class="zone-name">${escapeHtml(box.attendant_name)}</span>
-            <span class="shift-tag shift-${box.attendant_shift}">${escapeHtml(shiftLbl)}</span>
-          </div>
-
-          <div class="zone-metrics">
-            <div class="zone-metric">
-              <span>Pedido Sistema</span>
-              <strong class="mono">${fmtMoney(box.system_requested)}</strong>
-            </div>
-            <div class="zone-metric">
-              <span>Entregue ${subDelivParts.length ? `(${escapeHtml(subDelivParts.join(", "))})` : ""}</span>
-              <strong class="mono">${fmtMoney(box.total_delivered)}</strong>
+            <div class="zone-head-right">
+              <button type="button" class="absence-btn absence-btn-folga ${absType === "folga" ? "active" : ""}" data-abs-btn="${box.id}" data-abs-kind="folga" title="Marcar / desmarcar FOLGA (não contabiliza este caixa)">FOLGA</button>
+              <button type="button" class="absence-btn absence-btn-atestado ${absType === "atestado" ? "active" : ""}" data-abs-btn="${box.id}" data-abs-kind="atestado" title="Marcar / desmarcar ATESTADO (não contabiliza este caixa)">ATESTADO</button>
+              <span class="shift-tag shift-${box.attendant_shift}">${escapeHtml(shiftLbl)}</span>
             </div>
           </div>
 
-          <div class="zone-diff-banner status-${box.box_status}">
-            ${
-              diffLabel
-                ? `<span>${diffLabel}</span><span class="mono">${diffText}</span>`
-                : `<span>${diffText}</span><span>&rarr;</span>`
-            }
+          <div class="zone-body">
+            <div class="zone-metrics">
+              <div class="zone-metric">
+                <span>Pedido Sistema</span>
+                <strong class="mono">${fmtMoney(box.system_requested)}</strong>
+              </div>
+              <div class="zone-metric">
+                <span>Entregue ${subDelivParts.length ? `(${escapeHtml(subDelivParts.join(", "))})` : ""}</span>
+                <strong class="mono">${fmtMoney(box.total_delivered)}</strong>
+              </div>
+            </div>
+
+            <div class="zone-diff-banner status-${isAbsent ? "vazio" : box.box_status}">
+              ${
+                diffLabel
+                  ? `<span>${diffLabel}</span><span class="mono">${diffText}</span>`
+                  : `<span>${diffText}</span><span>&rarr;</span>`
+              }
+            </div>
+
+            ${tags.length ? `<div class="zone-tags">${tags.join("")}</div>` : ""}
+            ${box.notes ? `<div class="zone-note" title="${escapeHtml(box.notes)}">${escapeHtml(box.notes)}</div>` : ""}
           </div>
 
-          ${tags.length ? `<div class="zone-tags">${tags.join("")}</div>` : ""}
-          ${box.notes ? `<div class="zone-note" title="${escapeHtml(box.notes)}">${escapeHtml(box.notes)}</div>` : ""}
+          ${buildAbsenceOverlayHtml(absType)}
         </div>
       `;
     })
     .join("");
 
   container.querySelectorAll(".zone-card").forEach((card) => {
-    card.addEventListener("click", () => openAttendantModal(Number(card.dataset.acId)));
+    const acId = Number(card.dataset.acId);
+    card.addEventListener("click", () => {
+      const box = (state.closing?.attendant_boxes || []).find((b) => b.id === acId);
+      if (box && (box.absence_type === "folga" || box.absence_type === "atestado")) {
+        const lbl = box.absence_type === "folga" ? "FOLGA" : "ATESTADO";
+        showToast(`Caixa retido como ${lbl}. Clique em ${lbl} novamente para destravar.`, "default");
+        return;
+      }
+      openAttendantModal(acId);
+    });
   });
+
+  container.querySelectorAll("[data-abs-btn]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const acId = Number(btn.dataset.absBtn);
+      const kind = btn.dataset.absKind;
+      const card = btn.closest(".zone-card");
+      toggleAttendantAbsence(acId, kind, card);
+    });
+  });
+}
+
+async function toggleAttendantAbsence(acId, kind, cardEl) {
+  if (!state.closing) return;
+  const box = state.closing.attendant_boxes.find((b) => b.id === acId);
+  if (!box) return;
+
+  const nextType = box.absence_type === kind ? "" : kind;
+
+  // Aplica a animação das faixas ao vivo no card antes mesmo da resposta do servidor
+  if (cardEl) {
+    const folgaBtn = cardEl.querySelector('[data-abs-kind="folga"]');
+    const atestBtn = cardEl.querySelector('[data-abs-kind="atestado"]');
+    folgaBtn?.classList.toggle("active", nextType === "folga");
+    atestBtn?.classList.toggle("active", nextType === "atestado");
+
+    cardEl.classList.remove("status-folga", "status-atestado", "is-absent");
+    const overlay = cardEl.querySelector(".absence-overlay");
+
+    if (nextType) {
+      cardEl.classList.add(`status-${nextType}`, "is-absent");
+      if (overlay) {
+        const label = nextType === "atestado" ? "ATESTADO" : "FOLGA";
+        const strip = `${label} • ${label} • ${label} • ${label}`;
+        overlay.classList.remove("open", "kind-folga", "kind-atestado");
+        overlay.classList.add(`kind-${nextType}`);
+        overlay.querySelectorAll(".absence-tape span").forEach((sp) => (sp.textContent = strip));
+        const stamp = overlay.querySelector(".absence-stamp");
+        if (stamp) stamp.textContent = label;
+        // Força reflow para a animação de abertura das 4 faixas rodar suavemente
+        void overlay.offsetWidth;
+        requestAnimationFrame(() => overlay.classList.add("open"));
+      }
+    } else if (overlay) {
+      overlay.classList.remove("open");
+    }
+  }
+
+  try {
+    const data = await api(`/api/attendant-closings/${acId}`, {
+      method: "PUT",
+      body: JSON.stringify({ absence_type: nextType }),
+    });
+    state.closing = data.closing;
+    updateBadges(data.badges);
+    renderTopbarSummary();
+    renderGridKpis();
+    if (cardEl && !nextType) {
+      const updatedBox = state.closing.attendant_boxes.find((b) => b.id === acId);
+      if (updatedBox) {
+        cardEl.classList.add(`status-${updatedBox.box_status}`);
+      }
+    }
+    if (nextType) {
+      showToast(`${box.attendant_name} marcado como ${nextType.toUpperCase()} (caixa retido e não contabilizado).`, "default");
+    } else {
+      showToast(`${box.attendant_name} liberado para contabilização normal.`, "success");
+    }
+  } catch (err) {
+    showToast(`Erro ao atualizar status: ${err.message}`, "error");
+    renderAttendantsGrid();
+  }
 }
 
 // ==================== MODAL DO FRENTISTA ====================
@@ -813,11 +941,50 @@ function buildManagerDenomTables() {
   });
 }
 
+function buildManagerPayload() {
+  return {
+    system_cash_requested: parseMoney($("mgr-system-requested").value),
+    change_fund: parseMoney($("mgr-change-fund").value),
+    extra_shortage_manual: parseMoney($("mgr-extra-shortage").value),
+    denominations: state.mgrDenoms,
+    sealed_bags: state.mgrBags,
+    notes: $("mgr-notes").value.trim(),
+  };
+}
+
 function markManagerDirty() {
   state.mgrDirty = true;
   const el = $("mgr-save-status");
-  el.textContent = "Alterações não salvas";
+  el.textContent = "Salvando...";
   el.classList.add("dirty");
+  scheduleManagerAutosave();
+}
+
+function scheduleManagerAutosave() {
+  clearTimeout(state.mgrAutosaveTimer);
+  state.mgrAutosaveTimer = setTimeout(() => {
+    if (state.mgrDirty && state.closing) {
+      saveManagerClosing({ silent: true });
+    }
+  }, 450);
+}
+
+async function flushManagerAutosave() {
+  clearTimeout(state.mgrAutosaveTimer);
+  if (state.mgrDirty && state.closing) {
+    await saveManagerClosing({ silent: true });
+  }
+}
+
+function beaconManagerAutosave() {
+  if (!state.mgrDirty || !state.closing || !navigator.sendBeacon) return;
+  try {
+    const blob = new Blob([JSON.stringify(buildManagerPayload())], { type: "application/json" });
+    navigator.sendBeacon(`/api/closings/${state.closing.id}/autosave`, blob);
+    state.mgrDirty = false;
+  } catch {
+    // Fallback silencioso
+  }
 }
 
 function renderManagerView() {
@@ -948,28 +1115,35 @@ function updateManagerLiveSummary() {
   $("summary-text-preview").textContent = summaryText;
 }
 
-async function saveManagerClosing() {
+async function saveManagerClosing(opts = {}) {
   if (!state.closing) return;
+  const silent = Boolean(opts && opts.silent);
+  const closingId = state.closing.id;
+  clearTimeout(state.mgrAutosaveTimer);
+  state.mgrSaving = true;
   try {
-    const data = await api(`/api/closings/${state.closing.id}`, {
+    const data = await api(`/api/closings/${closingId}`, {
       method: "PUT",
-      body: JSON.stringify({
-        system_cash_requested: parseMoney($("mgr-system-requested").value),
-        change_fund: parseMoney($("mgr-change-fund").value),
-        extra_shortage_manual: parseMoney($("mgr-extra-shortage").value),
-        denominations: state.mgrDenoms,
-        sealed_bags: state.mgrBags,
-        notes: $("mgr-notes").value.trim(),
-      }),
+      body: JSON.stringify(buildManagerPayload()),
     });
-    state.closing = data.closing;
-    state.mgrDirty = false;
-    updateBadges(data.badges);
-    renderTopbarSummary();
-    renderManagerView();
-    showToast("Caixa Geral salvo com sucesso!", "success");
+    // Só sobrescreve o estado se o usuário ainda estiver na mesma data
+    if (state.closing && state.closing.id === closingId) {
+      state.closing = data.closing;
+      state.mgrDirty = false;
+      updateBadges(data.badges);
+      renderTopbarSummary();
+      const statusEl = $("mgr-save-status");
+      statusEl.textContent = silent ? "Salvo automaticamente ✓" : "Salvo ✓";
+      statusEl.classList.remove("dirty");
+      if (!silent) {
+        renderManagerView();
+        showToast("Caixa Geral salvo com sucesso!", "success");
+      }
+    }
   } catch (err) {
-    showToast(`Erro ao salvar Caixa Geral: ${err.message}`, "error");
+    if (!silent) showToast(`Erro ao salvar Caixa Geral: ${err.message}`, "error");
+  } finally {
+    state.mgrSaving = false;
   }
 }
 
@@ -1100,7 +1274,7 @@ async function loadExpenses() {
 
     const tbody = $("expenses-tbody");
     if (!data.expenses.length) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-row">Nenhuma despesa neste filtro.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-row">Nenhuma despesa neste filtro.</td></tr>`;
       return;
     }
 
@@ -1111,7 +1285,7 @@ async function loadExpenses() {
         if (e.status === "aguardando_envio") {
           nextAction = `<button class="btn btn-sm btn-outline" data-exp-status="${e.id}" data-next="enviada_zimbra">Enviada Zimbra</button>
                         <button class="btn btn-sm btn-success" data-exp-status="${e.id}" data-next="baixada">Financeiro Baixou</button>`;
-        } else if (e.status === "enviada_zimbra") {
+        } else if (e.status === "enviada_zimbra" || e.status === "lancado_pg_stone") {
           nextAction = `<button class="btn btn-sm btn-success" data-exp-status="${e.id}" data-next="baixada">Financeiro Baixou (Arquivar NF)</button>`;
         } else {
           nextAction = `<button class="btn btn-sm btn-outline" data-exp-status="${e.id}" data-next="enviada_zimbra">Reabrir</button>`;
@@ -1132,6 +1306,7 @@ async function loadExpenses() {
               <strong>${escapeHtml(e.description)}</strong>
               <div class="small-text muted">${escapeHtml(e.category)}</div>
             </td>
+            <td class="small-text">${escapeHtml(e.authorized_by || "—")}</td>
             <td class="small-text muted">${escapeHtml(extraMeta || "—")}</td>
             <td class="right mono"><strong>${fmtMoney(e.amount)}</strong></td>
             <td><span class="tag ${st.cls}">${escapeHtml(st.label)}</span></td>
@@ -1274,14 +1449,18 @@ async function loadAttendantExtract() {
     } else {
       eBody.innerHTML = data.entries
         .map((e) => {
+          const isAbs = e.absence_type === "folga" || e.absence_type === "atestado";
           const diffCls = e.difference < -0.005 ? "color:var(--danger);font-weight:700;" : e.difference > 0.005 ? "color:var(--success);font-weight:700;" : "color:var(--info);font-weight:700;";
+          const diffCell = isAbs
+            ? `<span class="tag ${e.absence_type === "folga" ? "tag-warning" : "tag-danger"}">${e.absence_type.toUpperCase()}</span>`
+            : `<span style="${diffCls}">${fmtMoney(e.difference, true)}</span>`;
           return `
             <tr>
               <td class="mono">${fmtDateBR(e.closing_date)}</td>
-              <td class="right mono">${fmtMoney(e.system_requested)}</td>
-              <td class="right mono">${fmtMoney(e.total_delivered)}</td>
-              <td class="right mono" style="${diffCls}">${fmtMoney(e.difference, true)}</td>
-              <td class="small-text">${escapeHtml(e.notes || "—")}</td>
+              <td class="right mono">${isAbs ? "—" : fmtMoney(e.system_requested)}</td>
+              <td class="right mono">${isAbs ? "—" : fmtMoney(e.total_delivered)}</td>
+              <td class="right mono">${diffCell}</td>
+              <td class="small-text">${escapeHtml(e.notes || (isAbs ? "Não contabilizado" : "—"))}</td>
             </tr>
           `;
         })
@@ -1376,25 +1555,28 @@ function renderTeamTable() {
     .map(
       (a) => `
       <tr data-team-row="${a.id}">
-        <td style="width:74px;">
-          <input type="number" class="team-order" value="${a.display_order}" min="1" style="width:62px;padding:5px;text-align:center;" />
+        <td style="width:68px;">
+          <input type="number" class="team-order" value="${a.display_order}" min="1" style="width:58px;padding:5px;text-align:center;" />
         </td>
         <td>
           <input type="text" class="team-name" value="${escapeHtml(a.name)}" />
         </td>
-        <td style="width:155px;">
+        <td style="width:140px;">
           <select class="team-shift">
             <option value="manha" ${a.shift === "manha" ? "selected" : ""}>Manhã</option>
             <option value="tarde" ${a.shift === "tarde" ? "selected" : ""}>Tarde</option>
             <option value="intermediario" ${a.shift === "intermediario" ? "selected" : ""}>Intermediário</option>
           </select>
         </td>
-        <td style="width:205px;">
+        <td style="width:190px;">
           <select class="team-status">
             <option value="ativo" ${a.status === "ativo" ? "selected" : ""}>Ativo (opera caixa)</option>
             <option value="treinamento" ${a.status === "treinamento" ? "selected" : ""}>Em treinamento (sem caixa)</option>
             <option value="inativo" ${a.status === "inativo" ? "selected" : ""}>Inativo (arquivado)</option>
           </select>
+        </td>
+        <td style="width:142px;">
+          <input type="date" class="team-active-from" value="${escapeHtml(a.active_from && a.active_from !== "2000-01-01" ? a.active_from : "")}" title="Data a partir da qual este caixa aparece (vazio = desde o início)" />
         </td>
         <td>
           <input type="text" class="team-notes" value="${escapeHtml(a.notes || "")}" placeholder="Observação" />
@@ -1413,20 +1595,23 @@ function renderTeamTable() {
       const id = btn.dataset.saveAtt;
       const row = tbody.querySelector(`tr[data-team-row="${id}"]`);
       try {
+        const activeFromVal = row.querySelector(".team-active-from").value;
+        const payload = {
+          display_order: parseInt(row.querySelector(".team-order").value, 10) || 1,
+          name: row.querySelector(".team-name").value.trim(),
+          shift: row.querySelector(".team-shift").value,
+          status: row.querySelector(".team-status").value,
+          notes: row.querySelector(".team-notes").value.trim(),
+        };
+        if (activeFromVal) payload.active_from = activeFromVal;
         const data = await api(`/api/attendants/${id}`, {
           method: "PUT",
-          body: JSON.stringify({
-            display_order: parseInt(row.querySelector(".team-order").value, 10) || 1,
-            name: row.querySelector(".team-name").value.trim(),
-            shift: row.querySelector(".team-shift").value,
-            status: row.querySelector(".team-status").value,
-            notes: row.querySelector(".team-notes").value.trim(),
-          }),
+          body: JSON.stringify(payload),
         });
         state.attendants = data.attendants;
         populateAttendantSelects();
         renderTeamTable();
-        showToast("Dados do frentista salvos!", "success");
+        showToast("Salvo! Alterações valem de hoje em diante (dias anteriores preservados).", "success");
       } catch (err) {
         showToast(err.message, "error");
       }
@@ -1484,7 +1669,13 @@ function buildA4SheetHtml() {
     const shiftLbl = SHIFT_LABELS[box.attendant_shift] || box.attendant_shift;
     let resCls = "";
     let resText = "SEM LANÇAMENTO";
-    if (box.box_status === "falta") {
+    if (box.box_status === "folga") {
+      resCls = "is-folga";
+      resText = "FOLGA";
+    } else if (box.box_status === "atestado") {
+      resCls = "is-atestado";
+      resText = "ATESTADO";
+    } else if (box.box_status === "falta") {
       resCls = "is-falta";
       resText = `FALTA: ${fmtMoney(box.difference)}`;
     } else if (box.box_status === "sobra") {
@@ -1589,17 +1780,18 @@ function printAttendantExtract() {
   const station = state.settings.station_name || "Caixa do Posto";
   const rowsHtml = data.entries.length
     ? data.entries
-        .map(
-          (e) => `
+        .map((e) => {
+          const isAbs = e.absence_type === "folga" || e.absence_type === "atestado";
+          return `
         <tr>
           <td>${fmtDateBR(e.closing_date)}</td>
-          <td>${fmtMoney(e.system_requested)}</td>
-          <td>${fmtMoney(e.total_delivered)}</td>
-          <td><b>${fmtMoney(e.difference, true)}</b></td>
-          <td>${escapeHtml(e.notes || "—")}</td>
+          <td>${isAbs ? "—" : fmtMoney(e.system_requested)}</td>
+          <td>${isAbs ? "—" : fmtMoney(e.total_delivered)}</td>
+          <td><b>${isAbs ? e.absence_type.toUpperCase() : fmtMoney(e.difference, true)}</b></td>
+          <td>${escapeHtml(e.notes || (isAbs ? "Não contabilizado" : "—"))}</td>
         </tr>
-      `
-        )
+      `;
+        })
         .join("")
     : `<tr><td colspan="5">Sem registros.</td></tr>`;
 
@@ -1737,30 +1929,23 @@ function bindEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
-  // Topbar: Data do caixa (Ontem / Hoje / Setas)
-  $("closing-date-input").addEventListener("change", (e) => {
-    state.closingDate = e.target.value || state.today;
-    loadClosing();
-  });
-  $("btn-prev-day").addEventListener("click", () => {
-    state.closingDate = shiftDate(state.closingDate, -1);
+  // Topbar: Data do caixa (Ontem / Hoje / Setas) — salva alterações pendentes antes de mudar de dia
+  const changeClosingDate = async (newDate) => {
+    await flushManagerAutosave();
+    state.closingDate = newDate || state.today;
     $("closing-date-input").value = state.closingDate;
     loadClosing();
-  });
-  $("btn-next-day").addEventListener("click", () => {
-    state.closingDate = shiftDate(state.closingDate, 1);
-    $("closing-date-input").value = state.closingDate;
-    loadClosing();
-  });
-  $("btn-yesterday").addEventListener("click", () => {
-    state.closingDate = shiftDate(state.today, -1);
-    $("closing-date-input").value = state.closingDate;
-    loadClosing();
-  });
-  $("btn-today").addEventListener("click", () => {
-    state.closingDate = state.today;
-    $("closing-date-input").value = state.closingDate;
-    loadClosing();
+  };
+  $("closing-date-input").addEventListener("change", (e) => changeClosingDate(e.target.value));
+  $("btn-prev-day").addEventListener("click", () => changeClosingDate(shiftDate(state.closingDate, -1)));
+  $("btn-next-day").addEventListener("click", () => changeClosingDate(shiftDate(state.closingDate, 1)));
+  $("btn-yesterday").addEventListener("click", () => changeClosingDate(shiftDate(state.today, -1)));
+  $("btn-today").addEventListener("click", () => changeClosingDate(state.today));
+
+  // Garante salvamento automático imediato se o usuário fechar a janela por acidente
+  window.addEventListener("beforeunload", beaconManagerAutosave);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") beaconManagerAutosave();
   });
 
   $("topbar-manager-pill").addEventListener("click", () => switchView("manager"));
@@ -1907,6 +2092,7 @@ function bindEvents() {
           amount: parseMoney($("exp-amount").value),
           expense_date: $("exp-date").value || state.today,
           invoice_number: $("exp-nf").value.trim(),
+          authorized_by: $("exp-authorized-by").value.trim(),
           category: $("exp-category").value,
           status: $("exp-status").value,
           notes: $("exp-notes").value.trim(),
@@ -1915,6 +2101,7 @@ function bindEvents() {
       $("exp-desc").value = "";
       $("exp-amount").value = "";
       $("exp-nf").value = "";
+      $("exp-authorized-by").value = "";
       $("exp-notes").value = "";
       showToast("Despesa lançada! Contabilizando no Caixa Geral até a baixa do financeiro.", "success");
       loadExpenses();
@@ -2060,9 +2247,10 @@ function bindEvents() {
   $("btn-apply-update").addEventListener("click", applyUpdateNow);
   $("btn-dismiss-update").addEventListener("click", () => $("update-banner").classList.add("hidden"));
 
-  // Encerrar servidor oculto
+  // Encerrar servidor oculto (salva alterações pendentes antes de encerrar)
   $("btn-shutdown-app").addEventListener("click", async () => {
-    if (!confirm("Encerrar o Caixa do Posto agora? (Certifique-se de ter salvo suas alterações.)")) return;
+    if (!confirm("Encerrar o Caixa do Posto agora?")) return;
+    await flushManagerAutosave();
     try {
       await api("/api/shutdown", { method: "POST" });
     } catch {
