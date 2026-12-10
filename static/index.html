@@ -72,7 +72,7 @@
         <button class="btn btn-ghost-dark btn-full" id="btn-check-update" title="Verificar se há nova versão no GitHub">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
           <span>Atualizar</span>
-          <span class="version-pill" id="sidebar-version-pill">v1.2.0</span>
+          <span class="version-pill" id="sidebar-version-pill">v1.2.1</span>
         </button>
         <button class="btn btn-ghost-dark btn-full btn-shutdown" id="btn-shutdown-app" title="Encerra o servidor em segundo plano">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
@@ -245,7 +245,7 @@
                 <input type="text" id="mgr-change-fund" class="money-input" placeholder="250,00" />
               </div>
               <div class="fund-info">
-                <span class="kpi-label">Livre p/ Cofre / Depósito (Dinheiro − Troco)</span>
+                <span class="kpi-label">Cofre / Depósito (Dinheiro + Moedas)</span>
                 <strong class="mono" id="mgr-deposit-available">R$ 0,00</strong>
               </div>
               <div class="fund-info">
@@ -276,6 +276,10 @@
                 <span>Moedas <small>moedas contadas</small></span>
                 <strong class="mono" id="sum-moedas">R$ 0,00</strong>
               </div>
+              <div class="breakdown-row">
+                <span>Troco <small>reservado para pista</small></span>
+                <strong class="mono" id="sum-troco">R$ 0,00</strong>
+              </div>
               <div class="breakdown-row clickable" data-jump="expenses" title="Abrir Despesas (Zimbra)">
                 <span>Despesas <small>pendentes de baixa do financeiro &rarr;</small></span>
                 <strong class="mono" id="sum-despesas">R$ 0,00</strong>
@@ -293,7 +297,7 @@
               <div class="breakdown-divider"></div>
 
               <div class="breakdown-row total-row">
-                <span>Caixa Físico <small>(Dinheiro + Moedas + Despesas + Falta)</small></span>
+                <span>Caixa Físico <small>(Dinheiro + Moedas + Troco + Despesas + Falta)</small></span>
                 <strong class="mono" id="sum-caixa-fisico">R$ 0,00</strong>
               </div>
               <div class="breakdown-row total-row">
@@ -871,6 +875,10 @@
               <span>Entregue (sangrias + malote + moedas)</span>
               <strong class="mono" id="att-live-deliv">R$ 0,00</strong>
             </div>
+            <div class="live-row hidden" id="att-live-resolved-row" style="color:var(--success);">
+              <span>Abatido (Pix/Premmia resolvidos)</span>
+              <strong class="mono" id="att-live-resolved">R$ 0,00</strong>
+            </div>
             <div class="live-diff neutral" id="att-live-diff-box">
               <span id="att-live-diff-label">Diferença</span>
               <strong class="mono" id="att-live-diff-value">R$ 0,00</strong>
@@ -940,12 +948,12 @@
   <!-- MODAL: PRÉ-VISUALIZAÇÃO DA FOLHA A4 ("ESPINHA DORSAL") -->
   <div class="modal-backdrop hidden no-print" id="modal-a4">
     <div class="modal modal-xl">
-      <div class="modal-header">
-        <div>
+      <div class="modal-header modal-a4-header">
+        <div class="modal-a4-title">
           <h3>Folha A4 — Espinha Dorsal dos Caixas</h3>
           <span class="subtitle">Divisão em quadrados iguais de toda a folha A4 para conferência e arquivo.</span>
         </div>
-        <div class="header-actions">
+        <div class="modal-a4-controls">
           <select id="a4-layout-select" class="compact-select">
             <option value="auto">Grade Automática (2×4 p/ 8 | 3×3 p/ 9)</option>
             <option value="2x4">2 colunas × 4 linhas (8 zonas)</option>
@@ -957,8 +965,8 @@
             Incluir resumo do Caixa Geral
           </label>
           <button class="btn btn-primary" id="btn-print-a4-now">Imprimir / Salvar PDF</button>
-          <button class="icon-btn" id="btn-close-a4" aria-label="Fechar">&times;</button>
         </div>
+        <button class="icon-btn modal-close-corner" id="btn-close-a4" aria-label="Fechar">&times;</button>
       </div>
       <div class="modal-body a4-preview-stage">
         <div id="a4-preview-container"></div>

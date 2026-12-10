@@ -585,6 +585,15 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
 
         # Ocorrências deste frentista neste fechamento
         att_occs = [o for o in occurrences if o["attendant_id"] == item["attendant_id"]]
+        resolved_occurrences = round(
+            sum(
+                float(o["amount"] or 0)
+                for o in att_occs
+                if (o["kind"] == "pix_cnpj" and o["status"] == "whatsapp_lancado")
+                or (o["kind"] == "premmia" and o["status"] == "concluida")
+            ),
+            2,
+        )
         pending_justified = round(
             sum(
                 float(o["amount"] or 0)
@@ -595,7 +604,10 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
             2,
         )
 
-        # Diferença após pendências justificadas (se estiver faltando)
+        # Pix lançado no EMSYS e Premmia com troca de moedas concluída descontam automaticamente da falta do frentista
+        diff = round(total_delivered + resolved_occurrences - system_req, 2)
+
+        # Diferença após pendências justificadas ainda em aberto (se estiver faltando)
         unexplained_diff = round(diff + pending_justified, 2) if diff < 0 else diff
 
         if absence_type in ("folga", "atestado"):
@@ -609,7 +621,7 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
             elif diff > 0.005:
                 status_label = "sobra"
                 sum_attendants_surplus += diff
-            elif system_req == 0 and total_delivered == 0:
+            elif system_req == 0 and total_delivered == 0 and resolved_occurrences == 0:
                 status_label = "vazio"
             else:
                 status_label = "bateu"
@@ -622,6 +634,7 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
         item["drops_total"] = drops_total
         item["denominations_total"] = denoms_total
         item["total_delivered"] = total_delivered
+        item["resolved_occurrences"] = resolved_occurrences
         item["difference"] = diff
         item["pending_justified"] = pending_justified
         item["unexplained_diff"] = unexplained_diff
@@ -638,9 +651,9 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
     cash_from_denoms = round(cash_from_bills + cash_from_coins, 2)
     cash_from_bags = calc_drops_total(mgr_bags)
     dinheiro_cedulas_malotes = round(cash_from_bills + cash_from_bags, 2)
-    total_especie = round(dinheiro_cedulas_malotes + cash_from_coins, 2)
     change_fund = round(float(closing["change_fund"] or 0), 2)
-    deposit_available = round(max(0.0, total_especie - change_fund), 2)
+    total_especie = round(dinheiro_cedulas_malotes + cash_from_coins + change_fund, 2)
+    deposit_available = round(dinheiro_cedulas_malotes + cash_from_coins, 2)
 
     # Despesas pendentes globais (não baixadas pelo financeiro)
     pending_expenses_total = round(
@@ -666,9 +679,9 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
     total_shortage_for_summary = round(open_shortages_total + extra_shortage, 2)
 
     # Fórmula oficial do gerente:
-    # Caixa Físico = Dinheiro (cédulas + malotes) + Moedas + Despesas + Falta de Caixa
+    # Caixa Físico = Dinheiro (cédulas + malotes) + Moedas + Troco + Despesas + Falta de Caixa
     physical_cash_total = round(
-        dinheiro_cedulas_malotes + cash_from_coins + pending_expenses_total + total_shortage_for_summary,
+        dinheiro_cedulas_malotes + cash_from_coins + change_fund + pending_expenses_total + total_shortage_for_summary,
         2,
     )
     system_cash_req = round(float(closing["system_cash_requested"] or 0), 2)
@@ -685,6 +698,7 @@ def build_closing_payload(conn: sqlite3.Connection, closing: dict[str, Any]) -> 
         "cash_from_bags": cash_from_bags,
         "dinheiro": dinheiro_cedulas_malotes,
         "moedas": cash_from_coins,
+        "troco": change_fund,
         "total_especie": total_especie,
         "change_fund": change_fund,
         "deposit_available": deposit_available,

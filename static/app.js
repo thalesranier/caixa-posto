@@ -32,7 +32,7 @@ const state = {
   currentExtract: null,
 
   // Versão e atualização
-  versionInfo: { version: "1.2.0", released_at: "", notes: "" },
+  versionInfo: { version: "1.2.1", released_at: "", notes: "" },
   updateInfo: null,
 };
 
@@ -432,10 +432,14 @@ function renderAttendantsGrid() {
       for (const occ of box.occurrences || []) {
         if (occ.kind === "pix_cnpj") {
           const info = PIX_STATUSES.find((p) => p.value === occ.status) || PIX_STATUSES[1];
-          tags.push(`<span class="tag ${info.badge}">Pix ${fmtMoney(occ.amount)}</span>`);
+          tags.push(
+            `<span class="tag ${info.badge} zone-occ-chip" data-goto-occ-kind="pix_cnpj" title="Abrir na aba Pix & Premmia">Pix ${fmtMoney(occ.amount)}</span>`
+          );
         } else {
           const info = PREMMIA_STATUSES.find((p) => p.value === occ.status) || PREMMIA_STATUSES[0];
-          tags.push(`<span class="tag ${info.badge}">Premmia ${fmtMoney(occ.amount)}</span>`);
+          tags.push(
+            `<span class="tag ${info.badge} zone-occ-chip" data-goto-occ-kind="premmia" title="Abrir na aba Pix & Premmia">Premmia ${fmtMoney(occ.amount)}</span>`
+          );
         }
       }
 
@@ -500,6 +504,22 @@ function renderAttendantsGrid() {
       const kind = btn.dataset.absKind;
       const card = btn.closest(".zone-card");
       toggleAttendantAbsence(acId, kind, card);
+    });
+  });
+
+  container.querySelectorAll("[data-goto-occ-kind]").forEach((chip) => {
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const kind = chip.dataset.gotoOccKind;
+      state.occFilter.kind = kind || "all";
+      state.occFilter.status = "all";
+      $("occ-kind-filter")
+        .querySelectorAll(".chip")
+        .forEach((c) => c.classList.toggle("active", c.dataset.kind === state.occFilter.kind));
+      $("occ-status-filter")
+        .querySelectorAll(".chip")
+        .forEach((c) => c.classList.toggle("active", c.dataset.status === "all"));
+      switchView("occurrences");
     });
   });
 }
@@ -729,16 +749,37 @@ function updateAttendantModalLive() {
   const denomsTotal = calcDenomsTotal(state.editingDenoms);
   const loose = parseMoney($("att-loose-cash").value);
   const delivered = Math.round((dropsTotal + denomsTotal + loose) * 100) / 100;
-  const diff = Math.round((delivered - req) * 100) / 100;
+
+  // Ocorrências resolvidas (Pix lançado no EMSYS / Premmia com Troca de Moedas concluída) descontam da falta
+  const occs = (state.editingBox && state.editingBox.occurrences) || [];
+  const resolvedOcc = Math.round(
+    occs
+      .filter(
+        (o) =>
+          (o.kind === "pix_cnpj" && o.status === "whatsapp_lancado") ||
+          (o.kind === "premmia" && o.status === "concluida")
+      )
+      .reduce((acc, o) => acc + parseMoney(o.amount), 0) * 100
+  ) / 100;
+
+  const diff = Math.round((delivered + resolvedOcc - req) * 100) / 100;
 
   $("att-drops-total").textContent = fmtMoney(dropsTotal);
   $("att-denoms-total").textContent = fmtMoney(denomsTotal);
   $("att-live-req").textContent = fmtMoney(req);
   $("att-live-deliv").textContent = fmtMoney(delivered);
 
+  const resRow = $("att-live-resolved-row");
+  if (resolvedOcc > 0) {
+    resRow.classList.remove("hidden");
+    $("att-live-resolved").textContent = `+${fmtMoney(resolvedOcc)}`;
+  } else {
+    resRow.classList.add("hidden");
+  }
+
   const box = $("att-live-diff-box");
   box.className = "live-diff";
-  if (req === 0 && delivered === 0) {
+  if (req === 0 && delivered === 0 && resolvedOcc === 0) {
     box.classList.add("neutral");
     $("att-live-diff-label").textContent = "Aguardando valores";
     $("att-live-diff-value").textContent = "R$ 0,00";
@@ -756,8 +797,16 @@ function updateAttendantModalLive() {
     $("att-live-diff-value").textContent = "R$ 0,00";
   }
 
-  // Pendências Pix/Premmia vinculadas
-  const pendingJustified = state.editingBox ? state.editingBox.pending_justified || 0 : 0;
+  // Pendências Pix/Premmia ainda em aberto vinculadas
+  const pendingJustified = Math.round(
+    occs
+      .filter(
+        (o) =>
+          (o.kind === "pix_cnpj" && (o.status === "whatsapp_pendente" || o.status === "sem_comprovante")) ||
+          (o.kind === "premmia" && (o.status === "aguardando_portal" || o.status === "solicitada_troca"))
+      )
+      .reduce((acc, o) => acc + parseMoney(o.amount), 0) * 100
+  ) / 100;
   const justRow = $("att-live-justified-row");
   if (pendingJustified > 0 && diff < -0.005) {
     justRow.classList.remove("hidden");
@@ -785,6 +834,7 @@ function renderAttendantQuickOccurrences() {
       const st = list.find((x) => x.value === o.status) || list[0];
       return `
         <div class="mini-occ-item">
+          <button type="button" class="mini-occ-delete" data-del-box-occ="${o.id}" title="Excluir este registro">&times;</button>
           <div class="section-row" style="margin:0;">
             <strong>${isPix ? "Pix / CNPJ" : "Premmia (Troca)"} — ${fmtMoney(o.amount)}</strong>
             <span class="tag ${st.badge}">${escapeHtml(st.label.split("—")[0].trim())}</span>
@@ -794,6 +844,28 @@ function renderAttendantQuickOccurrences() {
       `;
     })
     .join("");
+
+  container.querySelectorAll("[data-del-box-occ]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const occId = btn.dataset.delBoxOcc;
+      if (!confirm("Excluir este lançamento de Pix/Premmia?")) return;
+      try {
+        await api(`/api/occurrences/${occId}`, { method: "DELETE" });
+        const acId = state.editingBox.id;
+        await saveAttendantModal(false);
+        const refreshed = state.closing.attendant_boxes.find((b) => b.id === acId);
+        if (refreshed) {
+          state.editingBox = refreshed;
+          renderAttendantQuickOccurrences();
+          updateAttendantModalLive();
+        }
+        showToast("Ocorrência removida do caixa!", "default");
+      } catch (err) {
+        showToast(`Erro ao excluir: ${err.message}`, "error");
+      }
+    });
+  });
 }
 
 function openQuickOccurrenceForm(kind) {
@@ -1047,16 +1119,15 @@ function updateManagerLiveSummary() {
   const moedas = calcDenomsTotal(state.mgrDenoms, "moeda");
   const cashBags = calcListTotal(state.mgrBags);
   const dinheiro = Math.round((cashBills + cashBags) * 100) / 100;
-  const totalEspecie = Math.round((dinheiro + moedas) * 100) / 100;
   const changeFund = parseMoney($("mgr-change-fund").value);
-  const depositAvail = Math.max(0, Math.round((totalEspecie - changeFund) * 100) / 100);
+  const depositAvail = Math.round((dinheiro + moedas) * 100) / 100;
 
   const despesas = state.closing.summary.despesas;
   const faltasAbertas = state.closing.summary.faltas_abertas;
   const extraManual = parseMoney($("mgr-extra-shortage").value);
   const faltaDeCaixa = Math.round((faltasAbertas + extraManual) * 100) / 100;
 
-  const caixaFisico = Math.round((dinheiro + moedas + despesas + faltaDeCaixa) * 100) / 100;
+  const caixaFisico = Math.round((dinheiro + moedas + changeFund + despesas + faltaDeCaixa) * 100) / 100;
   const caixaSistema = parseMoney($("mgr-system-requested").value);
   const diferenca = Math.round((caixaFisico - caixaSistema) * 100) / 100;
 
@@ -1068,6 +1139,7 @@ function updateManagerLiveSummary() {
 
   $("sum-dinheiro").textContent = fmtMoney(dinheiro);
   $("sum-moedas").textContent = fmtMoney(moedas);
+  $("sum-troco").textContent = fmtMoney(changeFund);
   $("sum-despesas").textContent = fmtMoney(despesas);
   $("sum-falta-caixa").textContent = fmtMoney(faltaDeCaixa);
   $("sum-caixa-fisico").textContent = fmtMoney(caixaFisico);
@@ -1105,11 +1177,12 @@ function updateManagerLiveSummary() {
     `RESUMO DE CAIXA — ${fmtDateBR(state.closingDate)}`,
     `Dinheiro: ${fmtMoney(dinheiro)}`,
     `Moedas: ${fmtMoney(moedas)}`,
+    `Troco (reservado para pista): ${fmtMoney(changeFund)}`,
     `Despesas: ${fmtMoney(despesas)}`,
     `Falta de Caixa: ${fmtMoney(faltaDeCaixa)}`,
     `Caixa Físico: ${fmtMoney(caixaFisico)}`,
     `Caixa Sistema: ${fmtMoney(caixaSistema)}`,
-    `Diferença: ${statusStr} (Troco: ${fmtMoney(changeFund)} | Cofre/Dep.: ${fmtMoney(depositAvail)})`,
+    `Diferença: ${statusStr}`,
   ].join("\n");
 
   $("summary-text-preview").textContent = summaryText;
@@ -1739,6 +1812,7 @@ function buildA4SheetHtml() {
       <div class="a4-summary-footer">
         <span>Dinheiro: <strong>${fmtMoney(s.dinheiro)}</strong></span>
         <span>Moedas: <strong>${fmtMoney(s.moedas)}</strong></span>
+        <span>Troco: <strong>${fmtMoney(s.troco ?? s.change_fund)}</strong></span>
         <span>Despesas: <strong>${fmtMoney(s.despesas)}</strong></span>
         <span>Falta Cx: <strong>${fmtMoney(s.falta_de_caixa)}</strong></span>
         <span>Cx Físico: <strong>${fmtMoney(s.caixa_fisico)}</strong></span>

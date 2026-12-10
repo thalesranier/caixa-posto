@@ -432,6 +432,14 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         (att_id,),
                     ).fetchall()
 
+                    occurrences = [
+                        dict(r)
+                        for r in conn.execute(
+                            "SELECT * FROM occurrences WHERE attendant_id = ? ORDER BY occurrence_date DESC, id DESC",
+                            (att_id,),
+                        ).fetchall()
+                    ]
+
                     entries = []
                     total_shortage = 0.0
                     total_surplus = 0.0
@@ -448,8 +456,20 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                             + float(b["loose_cash"] or 0),
                             2,
                         )
+                        resolved_occ = round(
+                            sum(
+                                float(o["amount"] or 0)
+                                for o in occurrences
+                                if (o["closing_id"] == b["closing_id"] or (o["closing_id"] is None and o["occurrence_date"] == b["closing_date"]))
+                                and (
+                                    (o["kind"] == "pix_cnpj" and o["status"] == "whatsapp_lancado")
+                                    or (o["kind"] == "premmia" and o["status"] == "concluida")
+                                )
+                            ),
+                            2,
+                        )
                         req = round(float(b["system_requested"] or 0), 2)
-                        diff = 0.0 if absence_type else round(delivered - req, 2)
+                        diff = 0.0 if absence_type else round(delivered + resolved_occ - req, 2)
                         if not absence_type:
                             if diff < -0.005:
                                 total_shortage += abs(diff)
@@ -463,6 +483,7 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                                 "period": b["period"],
                                 "system_requested": req,
                                 "total_delivered": delivered,
+                                "resolved_occurrences": resolved_occ,
                                 "difference": diff,
                                 "absence_type": absence_type,
                                 "notes": b["notes"],
@@ -474,13 +495,6 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         dict(r)
                         for r in conn.execute(
                             "SELECT * FROM shortages WHERE attendant_id = ? ORDER BY shortage_date DESC, id DESC",
-                            (att_id,),
-                        ).fetchall()
-                    ]
-                    occurrences = [
-                        dict(r)
-                        for r in conn.execute(
-                            "SELECT * FROM occurrences WHERE attendant_id = ? ORDER BY occurrence_date DESC, id DESC",
                             (att_id,),
                         ).fetchall()
                     ]
@@ -650,8 +664,26 @@ class CaixaRequestHandler(BaseHTTPRequestHandler):
                         db.calc_drops_total(drops) + db.calc_denominations_total(denoms) + float(ac["loose_cash"] or 0),
                         2,
                     )
+                    resolved_occ = round(
+                        float(
+                            conn.execute(
+                                """
+                                SELECT COALESCE(SUM(amount), 0)
+                                FROM occurrences
+                                WHERE attendant_id = ?
+                                  AND (closing_id = ? OR (closing_id IS NULL AND occurrence_date = ?))
+                                  AND (
+                                      (kind = 'pix_cnpj' AND status = 'whatsapp_lancado')
+                                      OR (kind = 'premmia' AND status = 'concluida')
+                                  )
+                                """,
+                                (ac["attendant_id"], ac["closing_id"], ac["closing_date"]),
+                            ).fetchone()[0]
+                        ),
+                        2,
+                    )
                     req = round(float(ac["system_requested"] or 0), 2)
-                    diff = round(delivered - req, 2)
+                    diff = round(delivered + resolved_occ - req, 2)
                     amount = parse_float(body.get("amount"), abs(diff) if diff < 0 else 0.0)
                     if amount <= 0:
                         self.send_error_json("Este caixa não possui valor de falta para transferir")

@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
-  "released_at": "2026-12-08",
-  "notes": "Auto-save no Caixa Geral, Despesas com PG Distribuidora / PG DISTRB STONE / Autorizado por, histórico congelado por data na Equipe e botões FOLGA/ATESTADO com animação de faixas."
+  "version": "1.2.1",
+  "released_at": "2026-12-10",
+  "notes": "Campo Troco no Resumo Oficial, clique nos balões Pix/Premmia, desconto automático ao concluir Pix/Premmia, botão excluir (X) nas ocorrências do caixa e ajuste do X na Folha A4."
 }
